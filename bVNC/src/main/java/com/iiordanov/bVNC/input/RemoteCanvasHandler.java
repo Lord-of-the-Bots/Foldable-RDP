@@ -258,6 +258,7 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
         DialogInterface.OnClickListener signatureNo = (dialog, which) -> {
             // We were told not to continue, so stop the activity
             if (!current.getAsBoolean()) return;
+            if (context instanceof RemoteCanvasActivity desktop) desktop.logSessionEvent(R.string.fold_log_cert, false, true);
             remoteConnection.closeConnection();
             Utils.justFinish(context);
         };
@@ -344,6 +345,7 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
         DialogInterface.OnClickListener signatureNo = (dialog, which) -> {
             // We were told to not continue, so stop the activity
             if (remoteConnection.sshConnection != tunnel) return;
+            if (context instanceof RemoteCanvasActivity desktop) desktop.logSessionEvent(R.string.fold_log_ssh_key, false, true);
             dismissProgressDialog();
             remoteConnection.closeConnection();
             Utils.justFinish(context);
@@ -387,6 +389,14 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
         Bundle messageData;
         Log.d(TAG, "Handling message, msg.what: " + msg.what);
         final String messageText = Utils.getStringFromMessage(msg, "message");
+        if (context instanceof RemoteCanvasActivity desktop
+                && (msg.what == RemoteClientLibConstants.RDP_CONNECT_FAILURE
+                    || msg.what == RemoteClientLibConstants.RDP_UNABLE_TO_CONNECT
+                    || msg.what == RemoteClientLibConstants.RDP_NETWORK_LOST
+                    || msg.what == RemoteClientLibConstants.GET_RDP_CREDENTIALS
+                    || msg.what == RemoteClientLibConstants.GET_RDP_GATEWAY_CREDENTIALS
+                    || msg.what == RemoteClientLibConstants.RDP_AUTH_FAILED)
+                && desktop.handleLockedAccount()) return;
         switch (msg.what) {
             case RemoteClientLibConstants.PRO_FEATURE:
                 dismissProgressDialog();
@@ -447,6 +457,7 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
                         connection.getKeepPassword());
                 break;
             case RemoteClientLibConstants.GET_RDP_CREDENTIALS:
+                if (context instanceof RemoteCanvasActivity desktop) desktop.logSessionEvent(R.string.fold_log_credentials, true, false);
                 showGetTextFragment(context.getString(R.string.enter_rdp_credentials),
                         GetTextFragment.DIALOG_ID_GET_RDP_CREDENTIALS,
                         context.getString(R.string.enter_rdp_credentials),
@@ -456,6 +467,7 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
                         connection.getKeepPassword());
                 break;
             case RemoteClientLibConstants.GET_RDP_GATEWAY_CREDENTIALS:
+                if (context instanceof RemoteCanvasActivity desktop) desktop.logSessionEvent(R.string.fold_log_credentials, true, false);
                 showGetTextFragment(context.getString(R.string.enter_gateway_credentials),
                         GetTextFragment.DIALOG_ID_GET_RDP_GATEWAY_CREDENTIALS,
                         context.getString(R.string.enter_gateway_credentials),
@@ -517,20 +529,25 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
                 break;
             case RemoteClientLibConstants.RDP_CONNECT_FAILURE:
                 if (remoteConnection.maintainConnection) {
+                    ((RemoteCanvasActivity) context).logSessionEvent(R.string.fold_log_disconnected, true, true);
                     remoteConnection.showFatalMessageAndQuit(((RemoteCanvasActivity)context).describeRdpFailure(R.string.error_rdp_connection_failed));
                 }
                 break;
             case RemoteClientLibConstants.RDP_INVALID_SETTINGS:
-                if (remoteConnection.maintainConnection)
+                if (remoteConnection.maintainConnection) {
+                    ((RemoteCanvasActivity) context).logSessionEvent(R.string.fold_invalid_rdp_settings, true, true);
                     remoteConnection.showFatalMessageAndQuit(context.getString(R.string.fold_invalid_rdp_settings));
+                }
                 break;
             case RemoteClientLibConstants.RDP_UNABLE_TO_CONNECT:
                 if (remoteConnection.maintainConnection) {
+                    ((RemoteCanvasActivity) context).logSessionEvent(R.string.fold_log_connect_failed, true, true);
                     remoteConnection.showFatalMessageAndQuit(((RemoteCanvasActivity)context).describeRdpFailure(R.string.error_rdp_unable_to_connect));
                 }
                 break;
             case RemoteClientLibConstants.RDP_AUTH_FAILED:
                 if (remoteConnection.maintainConnection) {
+                    ((RemoteCanvasActivity) context).logSessionEvent(R.string.fold_log_auth, true, true);
                     remoteConnection.showFatalMessageAndQuit(context.getString(R.string.error_rdp_authentication_failed));
                 }
                 break;
@@ -542,7 +559,14 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
                     remoteConnection.setClipboardText(messageData.getString("text"));
                 break;
             case RemoteClientLibConstants.REINIT_SESSION:
+                if (context instanceof RemoteCanvasActivity desktop && (desktop.isFinishing() || desktop.isDestroyed())) break;
                 Log.i(TAG, "REINIT_SESSION");
+                if (remoteConnection instanceof com.iiordanov.bVNC.protocol.RemoteRdpConnection && context instanceof RemoteCanvasActivity desktop) {
+                    if (Utils.isFoldable(context) && remoteConnection.getRfbConn() instanceof com.undatech.opaque.RdpCommunicator rdp
+                            && rdp.hasActiveLogin()) break;
+                    if (!desktop.allowRdpAttempt()) break;
+                    desktop.logConnectionAttempt();
+                }
                 remoteConnection.initializeConnection();
                 c.setParameters(remoteConnection.getRfbConn(), connection, this, remoteConnection.getPointer(), setModes);
                 break;
@@ -702,6 +726,7 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
                 break;
             case RemoteClientLibConstants.DISCONNECT_NO_MESSAGE:
                 Log.i(TAG, "DISCONNECT_NO_MESSAGE");
+                if (context instanceof RemoteCanvasActivity desktop) desktop.logSessionEvent(R.string.fold_log_failure, true, true);
                 remoteConnection.disconnectAndFinish();
                 break;
             case RemoteClientLibConstants.SHOW_TOAST:

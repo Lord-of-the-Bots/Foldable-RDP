@@ -63,6 +63,7 @@ final class BackgroundDisconnect implements Application.ActivityLifecycleCallbac
         @Override public void onLost(Network lost) { handler.post(tick); }
     };
     private int visible;
+    private boolean background;
     private boolean listening;
     private long since;
     private String network;
@@ -73,6 +74,7 @@ final class BackgroundDisconnect implements Application.ActivityLifecycleCallbac
         sleepDeadline = Build.VERSION.SDK_INT >= 24 ? new SleepDeadline(app, tick) : null;
         prefs = app.getSharedPreferences(Constants.generalSettingsTag, Context.MODE_PRIVATE);
         since = prefs.getLong(START, -1);
+        background = since >= 0;
         network = prefs.getString(NETWORK, "");
     }
 
@@ -88,6 +90,10 @@ final class BackgroundDisconnect implements Application.ActivityLifecycleCallbac
 
     static void checkDeadline() {
         if (instance != null && instance.since >= 0) instance.evaluate();
+    }
+
+    static boolean isBackground() {
+        return instance != null && instance.background;
     }
 
     private long limit(String key) {
@@ -172,14 +178,22 @@ final class BackgroundDisconnect implements Application.ActivityLifecycleCallbac
     }
 
     @Override public void onActivityStarted(Activity activity) {
-        if (++visible == 1 && since >= 0) {
+        if (++visible != 1) return;
+        if (since >= 0) {
             evaluate();
             if (since >= 0) reset(prefs.edit());
+        }
+        if (background) {
+            background = false;
+            DesktopSessions.workspaceVisibilityChanged();
         }
     }
 
     @Override public void onActivityStopped(Activity activity) {
-        if (--visible != 0 || activity.isChangingConfigurations() || !DesktopWorkspace.hasDesktops()) return;
+        if (--visible != 0 || activity.isChangingConfigurations()) return;
+        background = true;
+        DesktopSessions.workspaceVisibilityChanged();
+        if (!DesktopWorkspace.hasDesktops()) return;
         if (limit(WIFI) == 0 && limit(MOBILE) == 0) return;
         since = SystemClock.elapsedRealtime();
         network = currentNetwork();

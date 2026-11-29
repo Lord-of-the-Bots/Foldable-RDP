@@ -36,6 +36,7 @@ import android.widget.TextView;
 import androidx.appcompat.widget.AppCompatImageView;
 
 import com.iiordanov.bVNC.Constants;
+import com.iiordanov.bVNC.DesktopSessions;
 import com.iiordanov.bVNC.Utils;
 import com.undatech.remoteClientUi.R;
 
@@ -139,13 +140,27 @@ public class LabeledImageApapter extends BaseAdapter {
             gridView.setOnClickListener(card -> gView.performItemClick(card, position, getItemId(position)));
             gridView.setOnLongClickListener(card -> gView.getOnItemLongClickListener() != null
                     && gView.getOnItemLongClickListener().onItemLongClick(gView, card, position, getItemId(position)));
-            boolean open = com.iiordanov.bVNC.DesktopSessions.isOpen(c.getId());
-            gridView.findViewById(R.id.foldSessionStatus).setVisibility(open ? View.VISIBLE : View.GONE);
+            String id = c.getId();
+            CharSequence failure = DesktopSessions.failure(id);
+            boolean showStatus = failure != null || DesktopSessions.isOpen(id);
+            gridView.findViewById(R.id.foldSessionStatus).setVisibility(showStatus ? View.VISIBLE : View.GONE);
+            TextView badge = gridView.findViewById(R.id.foldSessionBadge);
+            badge.setText(failure != null ? R.string.fold_session_disconnected : R.string.fold_session_open);
+            badge.setBackgroundResource(failure != null ? R.drawable.fold_session_error_badge : R.drawable.fold_session_badge);
+            badge.setMinHeight(failure == null ? 0 : Math.round(48 * context.getResources().getDisplayMetrics().density));
+            badge.setGravity(android.view.Gravity.CENTER);
+            badge.setOnClickListener(failure == null ? null : v -> {
+                CharSequence reason = DesktopSessions.failure(id);
+                if (reason != null) new android.app.AlertDialog.Builder(context)
+                        .setTitle(label).setMessage(reason).setPositiveButton(android.R.string.ok, null).show();
+            });
+            badge.setClickable(failure != null);
+            badge.setFocusable(failure != null);
+            badge.setContentDescription(failure == null ? null : context.getString(R.string.fold_failure_details));
             View close = gridView.findViewById(R.id.foldCloseSession);
             close.setContentDescription(context.getString(R.string.fold_close_named_session, label));
             close.setOnClickListener(v -> {
-                com.iiordanov.bVNC.DesktopSessions.closeSaved(c.getId());
-                notifyDataSetChanged();
+                DesktopSessions.closeSaved(id);
             });
             lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
             if (!doNotShowDesktopThumbnails) lp.height = Math.max((int)(160 * context.getResources().getDisplayMetrics().density), height * 3 / 4);

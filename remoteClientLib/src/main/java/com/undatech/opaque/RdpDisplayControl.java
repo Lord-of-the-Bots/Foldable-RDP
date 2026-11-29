@@ -1,8 +1,22 @@
 package com.undatech.opaque;
 
+import com.freerdp.freerdpcore.application.GlobalApp;
+import com.freerdp.freerdpcore.application.SessionState;
+
 /** Display Control virtual channel for the FreeRDP 2.x Android client. */
 final class RdpDisplayControl {
-    static { System.loadLibrary("fold_display"); }
+    static {
+        System.loadLibrary("fold_display");
+        initCursorCallbacks();
+    }
+    private static native void initCursorCallbacks();
+
+    private static void onCursor(long instance, int[] pixels, int width, int height,
+                                 int hotX, int hotY, boolean hidden) {
+        SessionState session = GlobalApp.getSession(instance);
+        if (session != null && session.getUIEventListener() instanceof RdpCommunicator rdp)
+            rdp.updateCursor(session, pixels, width, height, hotX, hotY, hidden);
+    }
     private RdpDisplayControl() {}
     static native boolean attach(long instance);
     static native boolean resize(long instance, int width, int height, int desktopScale);

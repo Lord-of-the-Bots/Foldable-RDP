@@ -28,6 +28,7 @@ class IntentHelper {
                 intent = getUriIntentForVpnClient(packageContext, conn)
             } else {
                 intent.putExtra(Utils.getConnectionString(appContext), conn.Gen_getValues())
+                if (Utils.isFoldable(packageContext)) com.iiordanov.bVNC.DesktopWorkspace.markInternal(intent)
             }
         }
         return intent

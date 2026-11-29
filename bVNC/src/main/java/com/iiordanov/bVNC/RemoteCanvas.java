@@ -61,6 +61,23 @@ import com.undatech.remoteClientUi.R;
 
 public class RemoteCanvas extends AppCompatImageView implements Viewable {
     boolean nativeTouchCursorHidden;
+    volatile boolean rdpCursorHidden;
+    private int[] rdpCursorPixels;
+    private int rdpCursorWidth, rdpCursorHeight, rdpHotX, rdpHotY;
+
+    @Override
+    public synchronized void setRdpCursor(int[] pixels, int width, int height,
+                                          int hotX, int hotY, boolean hidden) {
+        rdpCursorPixels = pixels;
+        rdpCursorWidth = width;
+        rdpCursorHeight = height;
+        rdpHotX = hotX;
+        rdpHotY = hotY;
+        rdpCursorHidden = hidden;
+        if (!hidden && pointer != null && myDrawable != null && needsLocalCursor())
+            initializeSoftCursor();
+        postInvalidateOnAnimation();
+    }
 
     void hideCursorForTouch(boolean hidden) {
         if (nativeTouchCursorHidden != hidden) {
@@ -838,21 +855,25 @@ public class RemoteCanvas extends AppCompatImageView implements Viewable {
     /**
      * Initializes the data structure which holds the remote pointer data.
      */
-    void initializeSoftCursor() {
+    synchronized void initializeSoftCursor() {
+        if (rdpCursorPixels != null) {
+            setSoftCursorRectAndPixels(rdpCursorWidth, rdpCursorHeight, rdpHotX, rdpHotY, rdpCursorPixels);
+            return;
+        }
         Bitmap bm = BitmapFactory.decodeResource(getResources(), R.drawable.cursor);
         int w = bm.getWidth();
         int h = bm.getHeight();
         int[] tempPixels = new int[w * h];
         bm.getPixels(tempPixels, 0, w, 0, 0, w, h);
         // Set cursor rectangle as well.
-        setSoftCursorRectAndPixels(w, h, tempPixels);
+        setSoftCursorRectAndPixels(w, h, 0, 0, tempPixels);
         bm.recycle();
     }
 
-    private void setSoftCursorRectAndPixels(int w, int h, int[] tempPixels) {
+    private void setSoftCursorRectAndPixels(int w, int h, int hotX, int hotY, int[] tempPixels) {
         synchronized (this) {
             if (myDrawable != null) {
-                myDrawable.setCursorRect(pointer.getX(), pointer.getY(), w, h, 0, 0);
+                myDrawable.setCursorRect(pointer.getX(), pointer.getY(), w, h, hotX, hotY);
                 // Set softCursor to whatever the resource is.
                 myDrawable.setSoftCursor(tempPixels);
             }
@@ -1073,6 +1094,7 @@ public class RemoteCanvas extends AppCompatImageView implements Viewable {
     private int measuredDesktopWidth, measuredDesktopHeight;
 
     synchronized void setRdpWindowSize(int width, int height) {
+        if (width <= 0 || height <= 0) return;
         if (width == measuredDesktopWidth && height == measuredDesktopHeight) return;
         measuredDesktopWidth = width;
         measuredDesktopHeight = height;

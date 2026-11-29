@@ -172,6 +172,8 @@ public interface Viewable {
      */
     void softCursorMove(int updateRectX, int updateRectY);
 
+    void setRdpCursor(int[] pixels, int width, int height, int hotX, int hotY, boolean hidden);
+
     /**
      * Displays a short toast message on screen.
      * @param message the message to display

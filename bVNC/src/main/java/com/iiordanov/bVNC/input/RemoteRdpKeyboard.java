@@ -16,6 +16,25 @@ import com.undatech.opaque.input.RemotePointer;
 public class RemoteRdpKeyboard extends RemoteKeyboard {
     private final android.util.SparseIntArray heldKeyMeta = new android.util.SparseIntArray();
 
+    public boolean toggleDesktopModifier(int code) {
+        if (!rdpcomm.isInNormalProtocol()) return false;
+        int mask = switch (code) {
+            case KeyEvent.KEYCODE_CTRL_LEFT -> CTRL_MASK;
+            case KeyEvent.KEYCODE_ALT_LEFT -> ALT_MASK;
+            case KeyEvent.KEYCODE_SHIFT_LEFT -> SHIFT_MASK;
+            case KeyEvent.KEYCODE_META_LEFT -> SUPER_MASK;
+            default -> throw new IllegalArgumentException("Unknown desktop modifier: " + code);
+        };
+        onScreenMetaState ^= mask;
+        rdpcomm.setDesktopModifiers(onScreenMetaState);
+        return (onScreenMetaState & mask) != 0;
+    }
+
+    @Override public void clearMetaState() {
+        super.clearMetaState();
+        rdpcomm.setDesktopModifiers(0);
+    }
+
     public void releasePressedKeys() {
         int[] codes = new int[heldKeyMeta.size()];
         for (int i = 0; i < codes.length; i++) codes[i] = heldKeyMeta.keyAt(i);

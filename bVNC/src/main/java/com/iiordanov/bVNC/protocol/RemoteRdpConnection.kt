@@ -25,7 +25,7 @@ class RemoteRdpConnection(
 ) : RemoteConnection(context, connection, canvas, hideKeyboardAndExtraKeys) {
     private val tag: String = "RemoteRdpConnection"
     @Volatile private var rdpComm: RdpCommunicator? = null
-    private val sessionBinding = RdpSessionService.Binding()
+    private var sessionBinding = RdpSessionService.Binding()
 
     /**
      * Initializes an RDP connection.
@@ -44,6 +44,11 @@ class RemoteRdpConnection(
             App.debugLog, isRemoteToLocalClipboardIntegrationEnabled
         )
         if (Utils.isFoldable(context)) transport.enableNetworkRecovery()
+        bindInput(transport)
+        return transport
+    }
+
+    private fun bindInput(transport: RdpCommunicator) {
         rdpComm = transport
         rfbConn = transport
         pointer = RemoteRdpPointer(rfbConn, context, this, canvas, handler, !connection.useDpadAsArrows, App.debugLog)
@@ -51,7 +56,42 @@ class RemoteRdpConnection(
             transport, canvas, this, handler, App.debugLog,
             connection.preferSendingUnicode
         )
-        return transport
+    }
+
+    class Retained(val transport: RdpCommunicator, val tunnel: SSHConnection?, val binding: RdpSessionService.Binding,
+                   val pointerX: Int, val pointerY: Int) {
+        fun close(context: Context) {
+            transport.close()
+            tunnel?.terminateSSHTunnel()
+            binding.release(context.applicationContext)
+        }
+    }
+
+    @Synchronized fun detachWindow(events: android.os.Handler): Retained? {
+        val transport = rdpComm ?: return null
+        if (!transport.moveWindow(null, events)) return null
+        transport.setClipboardFocus(false)
+        val held = Retained(transport, sshConnection, sessionBinding, pointer.x, pointer.y)
+        sessionBinding = RdpSessionService.Binding()
+        sshConnection = null
+        rdpComm = null
+        rfbConn = null
+        maintainConnection = false
+        super.onDestroy()
+        return held
+    }
+
+    @Synchronized fun attachWindow(held: Retained): Boolean {
+        if (!held.transport.moveWindow(canvas, handler)) return false
+        sessionBinding = held.binding
+        sshConnection = held.tunnel
+        bindInput(held.transport)
+        pointer.x = held.pointerX
+        pointer.y = held.pointerY
+        graphicsSettingsReceived = true
+        if (!held.transport.hasSessionClipboard()) initializeClipboardMonitor()
+        pd.dismiss()
+        return true
     }
 
     /**
@@ -104,11 +144,31 @@ class RemoteRdpConnection(
             val copy = RdpConfigFile.copy(context, document)
             try {
                 checkAttempt(transport)
+                logDocumentEndpoint(copy, transport)
                 transport.connect(copy.absolutePath)
             } finally {
                 copy.delete()
             }
         } else transport.connect()
+    }
+
+    private fun logDocumentEndpoint(copy: java.io.File, transport: RdpCommunicator) {
+        val desktop = context as? com.iiordanov.bVNC.RemoteCanvasActivity ?: return
+        val bytes = try {
+            copy.readBytes()
+        } catch (_: java.io.IOException) {
+            return
+        }
+        val bom = bytes.take(2)
+        val unicode = bom == listOf(0xff.toByte(), 0xfe.toByte()) || bom == listOf(0xfe.toByte(), 0xff.toByte())
+        val lines = bytes.toString(if (unicode) Charsets.UTF_16 else Charsets.UTF_8).removePrefix("\uFEFF").lines()
+        fun property(prefix: String) = lines.lastOrNull { it.startsWith(prefix, ignoreCase = true) }
+            ?.substring(prefix.length)?.trim()
+        val host = property("full address:s:") ?: return
+        val port = property("server port:i:")?.toIntOrNull() ?: connection.port
+        handler.post {
+            if (rdpComm === transport && maintainConnection) desktop.logDocumentEndpoint(host, port)
+        }
     }
 
     private fun checkAttempt(transport: RdpCommunicator) {
@@ -120,7 +180,7 @@ class RemoteRdpConnection(
         super.initializeConnection()
         val transport: RdpCommunicator
         try {
-            if (Utils.isFoldable(context)) sessionBinding.acquire(context)
+            if (Utils.isFoldable(context)) sessionBinding.acquire(context.applicationContext)
             transport = initializeRdpConnection()
             if (!Utils.isFoldable(context) || !transport.enableSessionClipboard(
                     context.getSharedPreferences(Constants.generalSettingsTag, Context.MODE_PRIVATE),
@@ -158,7 +218,7 @@ class RemoteRdpConnection(
         try {
             super.closeConnection()
         } finally {
-            sessionBinding.release(context)
+            sessionBinding.release(context.applicationContext)
         }
     }
 

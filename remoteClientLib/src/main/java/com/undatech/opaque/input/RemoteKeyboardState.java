@@ -191,6 +191,10 @@ public class RemoteKeyboardState {
         }
     }
 
+    public boolean isModifierDown(int mask) {
+        return ((hardwareMetaState | remoteKeyboardMetaState) & mask) != 0;
+    }
+
     public boolean shouldSendModifier(int softwareMetaState,
                                       int modifier, boolean keyDown) {
         boolean shouldSend = false;

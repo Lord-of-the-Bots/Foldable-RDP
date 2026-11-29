@@ -3,6 +3,7 @@ package com.iiordanov.bVNC;
 import android.app.ActivityManager;
 import android.content.Context;
 import android.content.Intent;
+import android.database.DataSetObservable;
 import com.undatech.opaque.Connection;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
@@ -12,22 +13,45 @@ import java.util.Set;
 /** Accessed on the UI thread. Each desktop lives in a separate Android document task. */
 public final class DesktopSessions {
     private static final LinkedHashMap<RemoteCanvasActivity, String> open = new LinkedHashMap<>();
+    private static final java.util.Map<String, CharSequence> failures = new java.util.HashMap<>();
+    public static final DataSetObservable changes = new DataSetObservable();
 
     private DesktopSessions() {}
 
     static void register(RemoteCanvasActivity activity, Connection connection) {
-        open.put(activity, connection.getId());
+        String id = connection.getId();
+        open.put(activity, id);
+        failures.remove(id);
+        changes.notifyChanged();
     }
 
-    static void remove(RemoteCanvasActivity activity) { open.remove(activity); }
+    static void remove(RemoteCanvasActivity activity) {
+        if (open.remove(activity) != null) changes.notifyChanged();
+    }
+
+    static boolean recordFailure(RemoteCanvasActivity activity, CharSequence reason) {
+        String id = open.get(activity);
+        if (id == null || id.isEmpty() || id.equals("0")) return false;
+        open.remove(activity);
+        failures.put(id, reason);
+        changes.notifyChanged();
+        return true;
+    }
+
+    static void workspaceVisibilityChanged() {
+        for (RemoteCanvasActivity activity : new ArrayList<>(open.keySet())) {
+            activity.workspaceVisibilityChanged();
+        }
+    }
 
     static Set<Integer> closeAllForTimeout() {
         Set<Integer> closed = new HashSet<>();
         for (RemoteCanvasActivity activity : new ArrayList<>(open.keySet())) {
             open.remove(activity);
             closed.add(activity.getTaskId());
-            if (!activity.isFinishing() && !activity.isDestroyed()) activity.finishAndRemoveTask();
+            if (!activity.isFinishing() && !activity.isDestroyed()) activity.closeForBackgroundTimeout();
         }
+        if (!closed.isEmpty()) changes.notifyChanged();
         return closed;
     }
 
@@ -44,10 +68,18 @@ public final class DesktopSessions {
     }
 
     public static void closeSaved(String id) {
+        if (failures.remove(id) != null) changes.notifyChanged();
         RemoteCanvasActivity session = find(id);
         if (session != null) {
+            session.logSessionEvent(com.undatech.remoteClientUi.R.string.fold_log_manual, false, true);
             remove(session);
             session.finishAndRemoveTask();
+        } else {
+            RetainedDesktop held = RetainedDesktop.find(-1, id);
+            if (held != null) {
+                DesktopWorkspace.closeRetainedTask(held.app, held.task);
+                held.close(com.undatech.remoteClientUi.R.string.fold_log_manual, 0);
+            }
         }
     }
 
@@ -87,9 +119,18 @@ public final class DesktopSessions {
         return null;
     }
 
-    public static boolean isOpen(String id) { return find(id) != null; }
+    public static boolean isOpen(String id) { return find(id) != null || RetainedDesktop.find(-1, id) != null; }
+
+    static void retainedFailure(int task, String id, String reason) {
+        DesktopWorkspace.forgetTask(task);
+        if (id != null && !id.isEmpty() && !"0".equals(id)) failures.put(id, reason);
+        changes.notifyChanged();
+    }
+
+    public static CharSequence failure(String id) { return failures.get(id); }
 
     static boolean hasTask(int id) {
+        if (RetainedDesktop.has(id)) return true;
         for (RemoteCanvasActivity activity : open.keySet()) {
             if (activity.getTaskId() == id && !activity.isFinishing() && !activity.isDestroyed()) return true;
         }

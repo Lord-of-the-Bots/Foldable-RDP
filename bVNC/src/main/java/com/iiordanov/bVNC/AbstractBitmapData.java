@@ -328,7 +328,7 @@ abstract public class AbstractBitmapData implements AbstractDrawableData {
         Paint _blackPaint;
 
         void drawSoftCursor(Canvas canvas) {
-            if (data.vncCanvas instanceof RemoteCanvas view && view.nativeTouchCursorHidden) return;
+            if (data.vncCanvas instanceof RemoteCanvas view && (view.nativeTouchCursorHidden || view.rdpCursorHidden)) return;
             if (softCursor != null && !softCursor.isRecycled())
                 canvas.drawBitmap(softCursor, cursorRect.left, cursorRect.top, _defaultPaint);
         }

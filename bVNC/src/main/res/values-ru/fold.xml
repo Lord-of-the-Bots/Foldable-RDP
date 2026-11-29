@@ -1,5 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
+  <string name="fold_failure_details">Подробнее об ошибке</string>
+  <string name="fold_session_disconnected">Соединение прервано</string>
   <string name="fold_updates">Обновления на GitHub</string>
   <string name="fold_file_progress">Уведомления о копировании</string>
   <string name="fold_file_progress_question">Показывать ход копирования?</string>
@@ -78,4 +80,41 @@
     <item>Без ограничения</item><item>1 минута</item><item>5 минут</item><item>15 минут</item>
     <item>30 минут</item><item>1 час</item><item>4 часа</item><item>24 часа</item>
   </string-array>
+  <string name="fold_log_title">Журнал подключений</string>
+  <string name="fold_log_empty">Пока нет записей.</string>
+  <string name="fold_log_unknown_address">Адрес неизвестен</string>
+  <string name="fold_log_start">Попытка подключения</string>
+  <string name="fold_log_retry">Попытка переподключения</string>
+  <string name="fold_log_document_target">Адрес из файла RDP</string>
+  <string name="fold_log_connected">Соединение установлено</string>
+  <string name="fold_log_timeout">Отключено по таймеру после сворачивания</string>
+  <string name="fold_log_manual">Пользователь отключил сеанс</string>
+  <string name="fold_log_cancel">Пользователь отменил подключение</string>
+  <string name="fold_log_display">Соединение закрыто после ошибки видеодрайвера удалённого ПК</string>
+  <string name="fold_log_failure">Соединение закрыто после ошибки клиента</string>
+  <string name="fold_log_network">Потеряна связь с ПК</string>
+  <string name="fold_log_retry_failed">Попытки переподключения исчерпаны</string>
+  <string name="fold_log_disconnected">Соединение RDP завершилось</string>
+  <string name="fold_log_connect_failed">Не удалось установить соединение RDP</string>
+  <string name="fold_log_auth">Ошибка проверки учётных данных</string>
+  <string name="fold_log_credentials">Для продолжения подключения нужны учётные данные</string>
+  <string name="fold_log_cert">Пользователь отклонил сертификат</string>
+  <string name="fold_log_window">Клиент закрыл соединение при завершении окна сеанса</string>
+  <string name="fold_log_recreate">Клиент закрыл старое соединение для пересоздания окна сеанса</string>
+  <string name="fold_log_process">При запуске найден незавершённый сеанс. Время и причина обрыва неизвестны.</string>
+  <string name="fold_log_server_disconnect">Windows запросила отключение</string>
+  <string name="fold_log_server_logoff">Windows завершила сеанс пользователя</string>
+  <string name="fold_log_server_idle">Истёк таймер бездействия Windows</string>
+  <string name="fold_log_server_limit">Истёк лимит времени сеанса Windows</string>
+  <string name="fold_log_replaced">Windows заменила подключение другим</string>
+  <string name="fold_log_server_user">Windows сообщила об отключении пользователем</string>
+  <string name="fold_log_no_code">Код причины не получен</string>
+  <string name="fold_log_background">Приложение в фоне</string>
+  <string name="fold_log_hidden">Окно сеанса скрыто</string>
+  <string name="fold_log_ssh_key">Пользователь отклонил ключ SSH-сервера</string>
+  <string name="fold_account_locked">Windows сообщила о блокировке учётной записи.</string>
+  <string name="fold_unlock_question">Когда учётная запись будет разблокирована, можно повторить вход один раз.</string>
+  <string name="fold_try_once">Повторить один раз</string>
+  <string name="fold_log_detached">Окно сеанса закрыто. Соединение сохранено</string>
+  <string name="fold_log_attached">Окно сеанса восстановлено. Используется прежнее соединение</string>
 </resources>

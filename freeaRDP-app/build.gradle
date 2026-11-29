@@ -1,6 +1,6 @@
 apply plugin: 'com.android.application'
 
-def foldVersion = 'v6.5.0-fold.34'
+def foldVersion = 'v6.5.0-fold.40'
 def foldBuildDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
 
 android {
@@ -10,7 +10,7 @@ android {
     defaultConfig {
         applicationId 'com.foldable.rdp'
         versionName foldVersion
-        versionCode 116533
+        versionCode 116539
         resValue 'string', 'fold_build_label', "${foldVersion} · ${foldBuildDate}"
         targetSdkVersion targetApi
         minSdkVersion project.getProperties().get("SDK_VERSION")

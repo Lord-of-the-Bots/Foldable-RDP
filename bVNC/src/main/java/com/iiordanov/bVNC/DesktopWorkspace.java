@@ -27,6 +27,12 @@ public final class DesktopWorkspace {
     private static final String SAVED_PROFILES = "com.foldable.rdp.OPEN_PROFILES";
     private static final String SAVED_GENERATION = "com.foldable.rdp.WORKSPACE_GENERATION";
     public static final String UNLOCK = "com.foldable.rdp.UNLOCK_WORKSPACE";
+    private static final String LAUNCH_TOKEN = "com.foldable.rdp.INTERNAL_DESKTOP";
+    private static final String processToken = java.util.UUID.randomUUID().toString();
+
+    public static void markInternal(Intent intent) { intent.putExtra(LAUNCH_TOKEN, processToken); }
+    static boolean internal(Intent intent) { return processToken.equals(intent.getStringExtra(LAUNCH_TOKEN)); }
+
     private static final int NONE = -1;
     private static final LinkedHashMap<Integer, Long> desktops = new LinkedHashMap<>();
     private static final ArrayDeque<Integer> pending = new ArrayDeque<>();
@@ -198,6 +204,55 @@ public final class DesktopWorkspace {
         return true;
     }
 
+    static void replacedTask(int old, int current) {
+        if (old == current) return;
+        desktops.remove(old);
+        pending.remove(old);
+        if (destination == old) destination = current;
+        if (replacing == old) replacing = NONE;
+    }
+
+    static void closeRetainedTask(Context context, int task) {
+        forgetTask(task);
+        Map<Integer, Window> tasks = windows(context);
+        if (card == task) {
+            card = NONE;
+            for (int id : tasks.keySet()) if (id != task) { useCard(tasks, id); break; }
+        }
+        Window window = tasks.get(task);
+        if (window != null && window.desktop) {
+            try { window.task.finishAndRemoveTask(); }
+            catch (IllegalArgumentException ignored) { /* Already removed by Android. */ }
+        }
+    }
+
+    static void forgetTask(int task) {
+        desktops.remove(task);
+        pending.remove(task);
+        if (replacing == task) replacing = NONE;
+        if (destination == task) destination = NONE;
+    }
+
+    static boolean canKeepTransport(Activity activity) {
+        int task = activity.getTaskId();
+        return desktops.containsKey(task) && (!activity.isFinishing() || task != card);
+    }
+
+    static void restoreLostDesktop(int task) {
+        if (!desktops.containsKey(task)) return;
+        if (resumed == null || resumed.isFinishing() || BackgroundDisconnect.isBackground()) {
+            wasHidden = true;
+            return;
+        }
+        if (destination == NONE) {
+            queueMissing(resumed.getTaskId());
+            if (!desktops.containsKey(resumed.getTaskId()) && destination != NONE) destination = resumed.getTaskId();
+        } else if (!pending.contains(task)) pending.add(task);
+        if (destination != NONE) resumed(resumed);
+    }
+
+    static boolean restoring(int task) { return replacing != NONE || pending.contains(task) || destination == task; }
+
     static void registered(Activity desktop, long profile) {
         int id = desktop.getTaskId();
         if (replacing != NONE && Long.valueOf(profile).equals(desktops.get(replacing))) {
@@ -278,6 +333,7 @@ public final class DesktopWorkspace {
     static boolean hasDesktops() { return !desktops.isEmpty(); }
 
     static void disconnectInBackground(Context context) {
+        RetainedDesktop.closeAll(com.undatech.remoteClientUi.R.string.fold_log_timeout);
         Map<Integer, Window> tasks = windows(context);
         desktops.clear();
         pending.clear();
@@ -412,7 +468,7 @@ public final class DesktopWorkspace {
 
     public static void destroyed(Activity activity) {
         paused(activity);
-        if (!activity.isFinishing()) return;
+        if (!activity.isFinishing() || RetainedDesktop.has(activity.getTaskId())) return;
         int id = activity.getTaskId();
         if (id == card) {
             // Android removed the app's visible card, without an in-app disconnect.
@@ -438,6 +494,11 @@ public final class DesktopWorkspace {
         if (card == NONE || card == id) return true;
         Map<Integer, Window> windows = windows(activity);
         if (windows.containsKey(card)) return true;
+        if (!wasHidden && !BackgroundDisconnect.isBackground() && !desktops.isEmpty()) {
+            // During a desktop switch the old card can vanish before the new window is listed.
+            if (windows.containsKey(id)) useCard(windows, id);
+            return true;
+        }
         // A swipe can remove the card before Android delivers onDestroy to its Activity.
         if (returning && activity instanceof RemoteCanvasActivity && desktops.containsKey(id)) {
             returnToComputers(activity);
@@ -450,6 +511,7 @@ public final class DesktopWorkspace {
     }
 
     private static void discard(Map<Integer, Window> windows, int except) {
+        RetainedDesktop.closeAll(com.undatech.remoteClientUi.R.string.fold_log_manual);
         desktops.clear();
         pending.clear();
         destination = card = replacing = NONE;

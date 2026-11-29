@@ -14,6 +14,8 @@
 #include <freerdp/update.h>
 #include "clipboard_channel.h"
 
+void rdp_cursor_register(rdpContext* context);
+
 typedef struct DisplayState {
     freerdp* instance;
     pPreConnect pre_connect;
@@ -119,6 +121,7 @@ static BOOL post_connect(freerdp* instance) {
     pPostConnect original = state ? state->post_connect : NULL;
     release_state(state);
     if (!original || !original(instance) || !instance->update) return FALSE;
+    rdp_cursor_register(instance->context);
     state = acquire_state(instance, NULL);
     if (!state) return FALSE;
     if (instance->update->DesktopResize != desktop_resize) {

@@ -200,14 +200,15 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     private int requestedDesktopWidth, requestedDesktopHeight;
     private int lastIssuedWidth, lastIssuedHeight, lastIssuedScale;
     private boolean recordedDesktopSession;
-    private AlertDialog displayDriverErrorDialog;
+    private CharSequence desktopFailure;
+    private AlertDialog desktopFailureDialog;
+    private boolean desktopResumed;
     private boolean desktopStopped;
     private boolean desktopGestureActive, desktopPinching, desktopWheel;
     private float wheelRemainder;
     private boolean horizontalWheel;
     private float gestureSpan, gestureFocusX, gestureFocusY;
     private float gestureStartX0, gestureStartY0, gestureStartX1, gestureStartY1;
-    private final java.util.Set<Integer> desktopModifiers = new java.util.HashSet<>();
     private final Runnable desktopResize = () -> {
         if (!recordedDesktopSession || desktopStopped || remoteConnection == null || isFinishing() || canvas == null) return;
         // Use the window target; the child canvas may still have pre-rotation bounds.
@@ -437,6 +438,97 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     private boolean waitingForWorkspaceUnlock;
     private DesktopReconnect reconnect = new DesktopReconnect();
     private final Runnable reconnectCheck = this::checkReconnect;
+    private boolean closedForTimeout;
+
+    private SessionJournal journal;
+    private AlertDialog accountLockDialog;
+    private boolean confirmLockedLogin;
+    private boolean tryingLockedLogin;
+    private boolean internalLaunch;
+    private boolean restoredLogin;
+    private boolean promptForRestoredPassword;
+    private boolean promptForRestoredGateway;
+
+    public boolean allowRdpAttempt() {
+        if (!Utils.isFoldable(this)) return true;
+        boolean blocked = AccountLock.blocked(this, connection);
+        if ((!blocked || confirmLockedLogin) && (promptForRestoredPassword || promptForRestoredGateway)) {
+            int question = promptForRestoredPassword ? RemoteClientLibConstants.GET_RDP_CREDENTIALS
+                    : RemoteClientLibConstants.GET_RDP_GATEWAY_CREDENTIALS;
+            if (promptForRestoredPassword) promptForRestoredPassword = false;
+            else promptForRestoredGateway = false;
+            handler.sendEmptyMessage(question);
+            return false;
+        }
+        if (!blocked) return true;
+        if (confirmLockedLogin) {
+            confirmLockedLogin = false;
+            tryingLockedLogin = true;
+            return true;
+        }
+        remoteConnection.pd.dismiss();
+        if (accountLockDialog == null) {
+            accountLockDialog = new AlertDialog.Builder(this)
+                    .setTitle(R.string.fold_account_locked).setMessage(R.string.fold_unlock_question)
+                    .setNegativeButton(android.R.string.cancel, (dialog, which) -> finishAndRemoveTask())
+                    .setOnCancelListener(dialog -> finishAndRemoveTask())
+                    .setPositiveButton(R.string.fold_try_once, (dialog, which) -> {
+                        if (!desktopResumed || isFinishing() || isDestroyed()) return;
+                        confirmLockedLogin = true;
+                        remoteConnection.pd.show();
+                        handler.sendEmptyMessage(RemoteClientLibConstants.REINIT_SESSION);
+                    }).create();
+            accountLockDialog.setOnDismissListener(dialog -> accountLockDialog = null);
+        }
+        if (desktopResumed && !accountLockDialog.isShowing()) accountLockDialog.show();
+        return false;
+    }
+
+    public boolean handleLockedAccount() {
+        if (connection == null || !Utils.isFoldable(this) || !remoteConnection.maintainConnection
+                || !(remoteConnection.getRfbConn() instanceof com.undatech.opaque.RdpCommunicator rdp)
+                || !AccountLock.report(this, connection, rdp.getErrorCodesBeforeStop())) return false;
+        handler.removeCallbacks(reconnectCheck);
+        logSessionEvent(R.string.fold_account_locked, true, true);
+        remoteConnection.showFatalMessageAndQuit(getString(R.string.fold_account_locked));
+        return true;
+    }
+
+    public void logConnectionAttempt() {
+        if (!Utils.isFoldable(this) || connection == null) return;
+        if (journal == null) journal = new SessionJournal(this, getTaskId(),
+                SessionJournal.endpoint(this, connection.getAddress(), connection.getPort()));
+        journal.begin(restoredLogin || reconnect.retrying());
+        restoredLogin = false;
+    }
+
+    public void logDocumentEndpoint(String host, int port) {
+        if (journal != null) journal.setEndpoint(SessionJournal.endpoint(this, host, port));
+    }
+
+    public void logSessionEvent(int reason, boolean includeCodes, boolean last) {
+        if (journal == null) return;
+        long codes = includeCodes && remoteConnection != null
+                && remoteConnection.getRfbConn() instanceof com.undatech.opaque.RdpCommunicator rdp
+                ? rdp.getErrorCodesBeforeStop() : 0;
+        int visibility = BackgroundDisconnect.isBackground() ? R.string.fold_log_background
+                : desktopStopped ? R.string.fold_log_hidden : 0;
+        journal.event(reason, codes, last, visibility);
+    }
+
+    void closeForBackgroundTimeout() {
+        logSessionEvent(R.string.fold_log_timeout, false, true);
+        closedForTimeout = true;
+        if (remoteConnection != null) remoteConnection.closeConnection();
+        finishAndRemoveTask();
+    }
+
+    void workspaceVisibilityChanged() {
+        if (handler == null || isFinishing() || isDestroyed()) return;
+        handler.removeCallbacks(reconnectCheck);
+        if (BackgroundDisconnect.isBackground()) reconnect.backgrounded();
+        else if (reconnect.waiting) handler.post(reconnectCheck);
+    }
 
     /** Keep in-memory credentials in this document task across a transport retry. */
     private static final class RetrySession {
@@ -456,12 +548,35 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     }
 
     public void desktopDisplayDriverFailed() {
-        if (displayDriverErrorDialog != null || isFinishing() || isDestroyed() || !remoteConnection.maintainConnection) return;
-        handler.removeCallbacks(reconnectCheck);
+        if (isFinishing() || isDestroyed() || !remoteConnection.maintainConnection) return;
+        logSessionEvent(R.string.fold_log_display, true, true);
+        remoteConnection.showFatalMessageAndQuit(describeRdpFailure(R.string.fold_display_driver_error));
+    }
+
+    public void desktopFailed(CharSequence reason) {
+        if (closedForTimeout || isFinishing() || isDestroyed()) return;
+        logSessionEvent(R.string.fold_log_failure, true, true);
         remoteConnection.pd.dismiss();
-        displayDriverErrorDialog = new AlertDialog.Builder(this)
-                .setTitle(R.string.error_dialog_title)
-                .setMessage(describeRdpFailure(R.string.fold_display_driver_error))
+        if (DesktopSessions.recordFailure(this, reason)) {
+            if (desktopResumed) startActivity(new Intent(this, com.undatech.opaque.ConnectionGridActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT));
+            finishAndRemoveTask();
+            return;
+        }
+        // A one-off connection has no saved card to display the status.
+        desktopFailure = reason;
+        showDesktopFailure();
+    }
+
+    private void showDesktopFailure() {
+        if (!desktopResumed || desktopFailure == null || desktopFailureDialog != null || isFinishing()) return;
+        desktopFailureDialog = new AlertDialog.Builder(this)
+                .setTitle(R.string.fold_session_disconnected)
+                .setNeutralButton(R.string.fold_failure_details, (dialog, which) ->
+                        desktopFailureDialog = new AlertDialog.Builder(this)
+                                .setTitle(R.string.fold_session_disconnected).setMessage(desktopFailure)
+                                .setPositiveButton(android.R.string.ok, (details, button) -> finish())
+                                .setOnCancelListener(details -> finish()).show())
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> finish())
                 .setOnCancelListener(dialog -> finish())
                 .show();
@@ -470,6 +585,8 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     public String describeRdpFailure(int message) {
         String error = getString(message);
         if (remoteConnection.getRfbConn() instanceof com.undatech.opaque.RdpCommunicator transport) {
+            int detail = SessionJournal.serverReason(transport.getErrorCodesBeforeStop());
+            if (detail != 0) error = getString(detail);
             long layout = transport.getLastLayoutBeforeStop();
             if (transport.getInitialWidth() <= 0) return error;
             error += "\n\n" + getString(R.string.fold_initial_desktop, transport.getInitialWidth(), transport.getInitialHeight())
@@ -486,6 +603,11 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     }
 
     public void desktopConnected() {
+        if (tryingLockedLogin) {
+            AccountLock.confirmedLogin(this, connection);
+            tryingLockedLogin = false;
+        }
+        logSessionEvent(R.string.fold_log_connected, false, false);
         handler.removeCallbacks(reconnectCheck);
         reconnect.connected(SystemClock.elapsedRealtime());
         if (hasWindowFocus()) requestTransferNotifications();
@@ -516,6 +638,15 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
 
     public void desktopNetworkLost() {
         if (isFinishing() || isDestroyed()) return;
+        logSessionEvent(R.string.fold_log_network, true, false);
+        if (reconnect.retrying()) {
+            reconnectFailed();
+            return;
+        }
+        if (BackgroundDisconnect.isBackground()) {
+            reconnect.deferNetworkLoss();
+            return;
+        }
         if (!reconnect.lost(SystemClock.elapsedRealtime())) {
             reconnectFailed();
             return;
@@ -526,6 +657,11 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
         checkReconnect();
     }
 
+    void restoreAfterTransportLoss() {
+        reconnect.startAttempt();
+        handler.sendEmptyMessage(RemoteClientLibConstants.REINIT_SESSION);
+    }
+
     private void updateReconnectMessage() {
         remoteConnection.pd.setMessage(getString(R.string.fold_reconnecting,
                 reconnect.attemptNumber(), reconnect.maxAttempts()));
@@ -533,7 +669,15 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
 
     private void checkReconnect() {
         if (isFinishing() || isDestroyed() || !remoteConnection.maintainConnection || !reconnect.waiting) return;
+        if (BackgroundDisconnect.isBackground()) {
+            reconnect.deferNetworkLoss();
+            return;
+        }
         long now = SystemClock.elapsedRealtime();
+        if (reconnect.resumeDeferred(now)) {
+            updateReconnectMessage();
+            remoteConnection.pd.show();
+        }
         if (reconnect.expired(now)) {
             reconnectFailed();
             return;
@@ -549,7 +693,13 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
             }
             if (available) {
                 reconnect.startAttempt();
-                recreate();
+                if (desktopStopped) {
+                    // A hidden replacement window may never get a layout pass. Reuse the
+                    // measured canvas and the transport initialization used for credential retries.
+                    handler.sendEmptyMessage(RemoteClientLibConstants.REINIT_SESSION);
+                } else {
+                    recreate();
+                }
                 return;
             }
             delay = 1000;
@@ -558,7 +708,12 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     }
 
     private void reconnectFailed() {
+        if (desktopStopped && !reconnect.retrying()) {
+            reconnect.deferNetworkLoss();
+            return;
+        }
         remoteConnection.pd.dismiss();
+        logSessionEvent(R.string.fold_log_retry_failed, false, true);
         remoteConnection.showFatalMessageAndQuit(describeRdpFailure(R.string.fold_reconnect_failed));
     }
 
@@ -620,6 +775,7 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
         };
         Runnable hideKeyboardAndExtraKeys = () -> {
             try {
+                if (desktopStopped && reconnect.retrying()) return;
                 if (desktopDock != null && restoreKeyboardOnConnect) {
                     restoreKeyboardOnConnect = false;
                     desktopKeyboardMode = SYSTEM_KEYS;
@@ -648,6 +804,24 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
             Utils.showFatalErrorMessage(this, getResources().getString(e.getErrorStringId()));
             return;
         }
+        internalLaunch = DesktopWorkspace.internal(getIntent()) || (icicle != null && icicle.getBoolean("foldInternalLaunch"));
+        RetainedDesktop retained = Utils.isFoldable(this) && connection != null
+                ? RetainedDesktop.forWindow(getTaskId(), connection.getId(), internalLaunch) : null;
+        if (retained != null) connection = retained.profile;
+        else if (Utils.isFoldable(this) && internalLaunch && icicle != null && retry == null
+                && connection instanceof ConnectionBean saved && saved.get_Id() > 0 && getIntent().getData() == null) {
+            // Android can keep a launch Intent from before the user changed the saved password.
+            ConnectionBean current = new ConnectionBean(this);
+            if (!Database.withReadable(this, db -> current.Gen_read(db, saved.get_Id()))) {
+                finishAndRemoveTask();
+                return;
+            }
+            current.load(this);
+            connection = current;
+            restoredLogin = true;
+            promptForRestoredPassword = android.text.TextUtils.isEmpty(current.getPassword());
+            promptForRestoredGateway = current.getRdpGatewayEnabled() && android.text.TextUtils.isEmpty(current.getRdpGatewayPassword());
+        }
         if (connection != null && Utils.isRdp(this)) {
             connection.setRdpResType(RemoteClientLibConstants.RDP_GEOM_SELECT_AUTO);
             connection.setFontSmoothing(true);
@@ -669,18 +843,40 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
                     | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
         }
 
-        if (Utils.isFoldable(this) && connection != null && DesktopSessions.resumeSaved(this, connection.getId())) {
+        if (Utils.isFoldable(this) && internalLaunch && connection != null && DesktopSessions.resumeSaved(this, connection.getId())) {
             finish();
             return;
         }
         remoteConnection = new RemoteConnectionFactory(this, connection, canvas, hideKeyboardAndExtraKeys).build();
         if (connection != null && connection.isReadyForConnection()) {
             if (Utils.isFoldable(this)) {
+                if (retry == null && retained == null && (restoredLogin || DesktopWorkspace.restoring(getTaskId()))) {
+                    restoredLogin = true;
+                    reconnect.startAttempt();
+                    if (android.text.TextUtils.isEmpty(connection.getConnectionConfigFile())) {
+                        promptForRestoredPassword = android.text.TextUtils.isEmpty(connection.getPassword());
+                        promptForRestoredGateway = connection.getRdpGatewayEnabled() && android.text.TextUtils.isEmpty(connection.getRdpGatewayPassword());
+                    }
+                }
                 DesktopSessions.register(this, connection);
                 long profile = connection instanceof ConnectionBean bean && getIntent().getData() == null ? bean.get_Id() : 0;
                 DesktopWorkspace.registered(this, profile);
             }
             handler = new RemoteCanvasHandler(this, canvas, remoteConnection, connection, setModes);
+            if (retained != null && remoteConnection instanceof RemoteRdpConnection rdp) {
+                continueConnecting();
+                synchronized (retained.held.getTransport()) {
+                    if (retained.attach(rdp, getTaskId())) {
+                        journal = retained.journal;
+                        reconnect.connected(SystemClock.elapsedRealtime());
+                        canvas.setParameters(rdp.getRfbConn(), connection, handler, rdp.getPointer(), setModes);
+                        retained.held.getTransport().redrawWindow();
+                    } else {
+                        retained.awaitDisconnect(this);
+                    }
+                }
+                return;
+            }
             if (retry != null && remoteConnection instanceof RemoteRdpConnection && (reconnect.waiting || reconnect.retrying())) {
                 updateReconnectMessage();
                 if (reconnect.waiting) {
@@ -760,13 +956,11 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     @SuppressLint("RtlHardcoded")
     public void continueConnecting() {
         Log.d(TAG, "continueConnecting");
-        // Initialize extra keys view and pager.
-        initializeExtraKeysView();
-
         if (Utils.isRdp(this)) {
             initializeDesktopControls();
             return;
         }
+        initializeExtraKeysView();
 
         canvas.setFocusableInTouchMode(true);
         canvas.setDrawingCacheEnabled(false);
@@ -1088,26 +1282,18 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
         canvasLayout.setFitsSystemWindows(false);
         toolbar = findViewById(R.id.toolbar);
         toolbar.setVisibility(View.GONE);
+        extraKeysToolbar = findViewById(R.id.extraKeysToolbar);
+        extraKeysPageIndicator = findViewById(R.id.extraKeysPageIndicator);
         extraKeysToolbar.setVisibility(View.GONE);
         extraKeysPageIndicator.setVisibility(View.GONE);
         rootView = canvasLayout;
         desktopKeyboard = new DesktopKeyboardView(this, new DesktopKeyboardView.Listener() {
             @Override public void key(int code, boolean down, int repeat) { sendDesktopKey(code, down, repeat); }
             @Override public boolean modifier(int code) {
-                if (remoteConnection.getKeyboard() == null) return false;
-                RemoteKeyboard keyboard = remoteConnection.getKeyboard();
-                boolean on;
-                if (code == KeyEvent.KEYCODE_CTRL_LEFT) on = keyboard.onScreenCtrlToggle();
-                else if (code == KeyEvent.KEYCODE_ALT_LEFT) on = keyboard.onScreenAltToggle();
-                else if (code == KeyEvent.KEYCODE_SHIFT_LEFT) on = keyboard.onScreenShiftToggle();
-                else on = keyboard.onScreenSuperToggle();
-                if (on) desktopModifiers.add(code); else desktopModifiers.remove(code);
-                sendDesktopKey(code, on, 0);
-                return on;
+                return remoteConnection.getKeyboard() instanceof com.iiordanov.bVNC.input.RemoteRdpKeyboard keyboard
+                        && keyboard.toggleDesktopModifier(code);
             }
             @Override public void clearModifiers() {
-                for (int code : desktopModifiers) sendDesktopKey(code, false, 0);
-                desktopModifiers.clear();
                 if (remoteConnection.getKeyboard() != null) remoteConnection.getKeyboard().clearMetaState();
             }
             @Override public void hide() { hideKeyboard(); }
@@ -1588,6 +1774,7 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
 
     @Override
     protected void onPause() {
+        desktopResumed = false;
         directContacts.cancel();
         DesktopWorkspace.paused(this);
         if (desktopKeyboard != null) desktopKeyboard.releaseKeys();
@@ -1612,6 +1799,9 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     @Override
     protected void onResume() {
         super.onResume();
+        desktopResumed = true;
+        if (accountLockDialog != null && !accountLockDialog.isShowing()) accountLockDialog.show();
+        showDesktopFailure();
         if (Utils.isFoldable(this) && !waitingForWorkspaceUnlock) DesktopWorkspace.resumed(this);
         if (desktopKeyboardMode == SYSTEM_KEYS && hasWindowFocus()) resumeSystemKeyboard();
         Log.i(TAG, "onResume called.");
@@ -1736,6 +1926,10 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
         super.onStart();
         if (desktopStopped) {
             desktopStopped = false;
+            if (handler != null && reconnect.waiting) {
+                handler.removeCallbacks(reconnectCheck);
+                handler.post(reconnectCheck);
+            }
             if (desktopDock != null) {
                 layoutDesktop();
                 scheduleDesktopResize();
@@ -2007,6 +2201,7 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
                     canvas.absoluteYPosition + canvas.getVisibleDesktopHeight() / 2);
             return true;
         } else if (itemId == R.id.itemDisconnect) {
+            logSessionEvent(R.string.fold_log_manual, false, true);
             remoteConnection.disconnectAndFinish();
             return true;
         } else if (itemId == R.id.itemEnterText) {
@@ -2070,7 +2265,7 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     private void setInputHandler(TouchInputHandler input) {
         if (input != touchInputHandler) {
             directContacts.cancel();
-            canvas.hideCursorForTouch(false);
+            canvas.hideCursorForTouch(Utils.isFoldable(this) && input instanceof TouchInputHandlerDirectSwipePan);
         }
         touchInputHandler = input;
         inputListener = new RemoteClientsInputListener(
@@ -2096,9 +2291,13 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
 
     @Override
     protected void onDestroy() {
+        if (accountLockDialog != null) accountLockDialog.dismiss();
+        boolean retained = Utils.isFoldable(this) && !closedForTimeout && DesktopWorkspace.canKeepTransport(this)
+                && RetainedDesktop.detach(this, journal);
+        if (!retained) logSessionEvent(isChangingConfigurations() ? R.string.fold_log_recreate : R.string.fold_log_window, false, true);
         DesktopSessions.remove(this);
         if (Utils.isFoldable(this)) DesktopWorkspace.destroyed(this);
-        if (displayDriverErrorDialog != null) displayDriverErrorDialog.dismiss();
+        if (desktopFailureDialog != null) desktopFailureDialog.dismiss();
         if (remoteConnection != null && remoteConnection.pd != null && remoteConnection.pd.isShowing())
             remoteConnection.pd.dismiss();
         if (desktopKeyboard != null) desktopKeyboard.releaseKeys();
@@ -2110,7 +2309,7 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
         }
         super.onDestroy();
         Log.i(TAG, "onDestroy called.");
-        if (remoteConnection != null)
+        if (remoteConnection != null && !closedForTimeout && !retained)
             remoteConnection.closeConnection();
         System.gc();
     }
@@ -2183,7 +2382,8 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
         if (desktopDock != null && touchInputHandler instanceof TouchInputHandlerDirectSwipePan
                 && remoteConnection != null && remoteConnection.getRfbConn() instanceof com.undatech.opaque.RdpCommunicator rdp) {
             boolean handled = directContacts.handle(event, rdp::sendTouchContact, canvas, xPointerOffset, yPointerOffset);
-            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) canvas.hideCursorForTouch(handled);
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN)
+                canvas.hideCursorForTouch(handled || (Utils.isFoldable(this) && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)));
             if (handled) return true;
         }
         if (desktopDock != null && handleDesktopGesture(event)) return true;
@@ -2402,6 +2602,7 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     protected void onSaveInstanceState(Bundle outState) {
         if (Utils.isFoldable(this)) {
             DesktopWorkspace.save(outState);
+            outState.putBoolean("foldInternalLaunch", internalLaunch);
             outState.putBoolean(DesktopWorkspace.UNLOCK, waitingForWorkspaceUnlock);
         }
         outState.putBoolean(SYSTEM_KEYBOARD_OPEN, restoreKeyboardOnConnect || (desktopKeyboardMode == SYSTEM_KEYS
@@ -2437,6 +2638,7 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
             return;
         }
         if (GeneralUtils.isTv(this)) {
+            logSessionEvent(R.string.fold_log_manual, false, true);
             remoteConnection.disconnectAndFinish();
             super.onBackPressed();
         }

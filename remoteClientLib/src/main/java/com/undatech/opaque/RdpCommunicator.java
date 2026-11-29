@@ -39,7 +39,8 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     private final static int VK_RWIN = 0x5C;
     private final static int VK_EXT_KEY = 0x00000100;
     private final RdpCommunicator myself;
-    private final Viewable viewable;
+    private Viewable viewable;
+    private Bitmap detachedFrame;
     private volatile SessionState session;
     private long handledDisconnect = -1;
     private final BookmarkBase bookmark;
@@ -60,6 +61,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     private int disconnectReasonBeforeStop;
     private long lastLayoutBeforeStop, errorCodesBeforeStop, layoutRequest;
     private int initialWidth, initialHeight;
+    private int desktopModifiers;
     private int certificateRequest;
 
     public void enableNetworkRecovery() {
@@ -73,6 +75,39 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
         if (clipboard != null) clipboard.focus(viewable.isForegrounded());
         return clipboard != null;
     }
+
+    public synchronized boolean moveWindow(Viewable target, Handler nextHandler) {
+        if (!isInNormalProtocol() || !isActiveSession(session.getInstance())) return false;
+        if (target == null) {
+            detachedFrame = viewable == null ? null : viewable.getBitmap();
+            if (detachedFrame == null) return false;
+        }
+        handler.removeCallbacksAndMessages(session);
+        viewable = target;
+        handler = nextHandler;
+        return true;
+    }
+
+    public synchronized void redrawWindow() {
+        if (viewable == null || !isInNormalProtocol() || !isActiveSession(session.getInstance())) return;
+        int width = framebufferWidth(), height = framebufferHeight();
+        if (width <= 0 || height <= 0) return;
+        viewable.reallocateDrawable(width, height);
+        Bitmap target = viewable.getBitmap();
+        if (target != null && detachedFrame != null && detachedFrame.getWidth() == width && detachedFrame.getHeight() == height) {
+            new android.graphics.Canvas(target).drawBitmap(detachedFrame, null,
+                    new android.graphics.Rect(0, 0, width, height), null);
+            viewable.reDraw(0, 0, width, height);
+            viewable.framebufferUpdated(width, height);
+        }
+        detachedFrame = null;
+    }
+
+    public synchronized boolean hasActiveLogin() {
+        return connectStarted && isActiveSession(session.getInstance());
+    }
+
+    public boolean hasSessionClipboard() { return clipboard != null; }
 
     public void setClipboardFocus(boolean focused) {
         RdpClipboard clip = clipboard;
@@ -106,7 +141,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
         this.connection = connection;
         // Create a manual bookmark and populate it from settings.
         this.bookmark = new ManualBookmark();
-        this.context = context;
+        this.context = context.getApplicationContext();
         this.viewable = viewable;
         this.myself = this;
         this.username = username == null ? "" : username;
@@ -257,14 +292,26 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
         if (awaitingCertificate(request)) setCertificateAccepted(true);
     }
 
+    public synchronized void setDesktopModifiers(int desired) {
+        int changed = desktopModifiers ^ desired;
+        desktopModifiers = desired;
+        for (var modifier : modifierMap.entrySet()) {
+            int mask = modifier.getKey();
+            if ((changed & mask) != 0 && !remoteKeyboardState.isModifierDown(mask)) {
+                sendKeyEventOnNewThread(modifier.getValue(), (desired & mask) != 0);
+            }
+        }
+    }
+
     private void sendModifierKeys(boolean down) {
+        int eventModifiers = down ? metaState & ~desktopModifiers : metaState;
         for (int modifierMask : modifierMap.keySet()) {
-            if (remoteKeyboardState.shouldSendModifier(metaState, modifierMask, down)) {
+            if (remoteKeyboardState.shouldSendModifier(eventModifiers, modifierMask, down)) {
                 Integer modifier = modifierMap.get(modifierMask);
                 if (modifier != null) {
                     GeneralUtils.debugLog(this.debugLogging, TAG, "sendModifierKeys, modifierMask:" +
                             modifierMask + ", sending: " + modifier + ", down: " + down);
-                    sendKeyEventOnNewThread(modifier, down);
+                    if ((desktopModifiers & modifierMask) == 0) sendKeyEventOnNewThread(modifier, down);
                     remoteKeyboardState.updateRemoteMetaState(modifierMask, down);
                 }
             }
@@ -274,14 +321,23 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     // ****************************************************************************
     // KeyboardMapper.KeyProcessingListener implementation
     @Override
-    public void processVirtualKey(int virtualKeyCode, boolean down) {
+    public synchronized void processVirtualKey(int virtualKeyCode, boolean down) {
         GeneralUtils.debugLog(this.debugLogging, TAG, "processVirtualKey: " +
                 "Processing VK key: " + virtualKeyCode + ". Is it down: " + down);
 
         if (down) {
             sendModifierKeys(true);
         }
-        sendKeyEventOnNewThread(virtualKeyCode, down);
+        boolean heldOnScreen = false;
+        if (desktopModifiers != 0) {
+            for (var modifier : modifierMap.entrySet()) {
+                if (modifier.getValue() == virtualKeyCode && (desktopModifiers & modifier.getKey()) != 0) {
+                    heldOnScreen = true;
+                    break;
+                }
+            }
+        }
+        if (!heldOnScreen) sendKeyEventOnNewThread(virtualKeyCode, down);
 
         if (!down) {
             sendModifierKeys(false);
@@ -300,7 +356,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     }
 
     @Override
-    public void processUnicodeKey(int unicodeKey, boolean down, boolean suppressMetaState) {
+    public synchronized void processUnicodeKey(int unicodeKey, boolean down, boolean suppressMetaState) {
         GeneralUtils.debugLog(this.debugLogging, TAG, "processUnicodeKey: " +
                 "Processing unicode key: " + unicodeKey + ", down: " + down +
                 ", metaState: " + metaState + ", suppressMetaState: " + suppressMetaState);
@@ -416,6 +472,19 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
             throw new IllegalStateException("Unable to initialize RDP Display Control");
         }
         session.setUIEventListener(this);
+        updateCursor(session, null, 0, 0, 0, 0, false);
+    }
+
+    void updateCursor(SessionState source, int[] pixels, int width, int height,
+                      int hotX, int hotY, boolean hidden) {
+        // Only the latest shape matters when the pointer crosses several controls in one frame.
+        handler.removeCallbacksAndMessages(source);
+        handler.postAtTime(() -> {
+            synchronized (this) {
+                if (viewable != null && session == source && isActiveSession(source.getInstance()))
+                    viewable.setRdpCursor(pixels, width, height, hotX, hotY, hidden);
+            }
+        }, source, SystemClock.uptimeMillis());
     }
 
     public void setConnectionParameters(
@@ -669,7 +738,9 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
         Log.d(TAG, "OnSettingsChanged called, wxh: " + width + "x" + height);
         handler.sendEmptyMessage(RemoteClientLibConstants.GRAPHICS_SETTINGS_RECEIVED);
         updateScreenSettings(width, height, bpp);
-        viewable.reallocateDrawable(width, height);
+        if (viewable != null) viewable.reallocateDrawable(width, height);
+        else if (detachedFrame == null || detachedFrame.getWidth() != width || detachedFrame.getHeight() != height)
+            detachedFrame = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
     }
 
     private void updateScreenSettings(int width, int height, int bpp) {
@@ -686,8 +757,9 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     //////////////////////////////////////////////////////////////////////////////////
 
     @Override
-    public boolean OnAuthenticate(StringBuilder username, StringBuilder domain, StringBuilder password) {
+    public synchronized boolean OnAuthenticate(StringBuilder username, StringBuilder domain, StringBuilder password) {
         Log.d(TAG, "OnAuthenticate called.");
+        if (networkRecoveryEnabled && (authenticationAttempted || disconnectRequested || ending)) return false;
         authenticationAttempted = true;
         if (!TextUtils.isEmpty(this.username) || !TextUtils.isEmpty(this.domain) || !TextUtils.isEmpty(this.password))
             setCredentialsStringBuildersToValues(username, domain, password, this.username, this.domain, this.password);
@@ -714,7 +786,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     private synchronized int verifyCertificate(String subject, String issuer, String fingerprint,
                                                 boolean hostnameMismatch, boolean changed) {
         Log.d(TAG, "OnVerifiyCertificate called.");
-        if (disconnectRequested || ending) return 0;
+        if (viewable == null || disconnectRequested || ending) return 0;
         certificateAccepted = false;
         int request = ++certificateRequest;
         notifyAll();
@@ -746,9 +818,10 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     }
 
     @Override
-    public boolean OnGatewayAuthenticate(StringBuilder username,
+    public synchronized boolean OnGatewayAuthenticate(StringBuilder username,
                                          StringBuilder domain, StringBuilder password) {
         Log.d(TAG, "OnGatewayAuthenticate called.");
+        if (networkRecoveryEnabled && (gatewayAuthenticationAttempted || disconnectRequested || ending)) return false;
         gatewayAuthenticationAttempted = true;
         ManualBookmark.GatewaySettings gateway = bookmark.<ManualBookmark>get().getGatewaySettings();
         if (!TextUtils.isEmpty(gateway.getUsername()) || !TextUtils.isEmpty(gateway.getDomain()) ||
@@ -769,8 +842,8 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
 
     @Override
     public synchronized void OnGraphicsUpdate(int x, int y, int width, int height) {
-        if (viewable != null && session != null && isActiveSession(session.getInstance())) {
-            Bitmap bitmap = viewable.getBitmap();
+        if (session != null && isActiveSession(session.getInstance())) {
+            Bitmap bitmap = viewable == null ? detachedFrame : viewable.getBitmap();
             if (bitmap != null && x >= 0 && y >= 0 && width > 0 && height > 0
                     && x <= bitmap.getWidth() - width && y <= bitmap.getHeight() - height) {
                 if (LibFreeRDP.updateGraphics(session.getInstance(), bitmap, x, y, width, height)) {
@@ -778,8 +851,10 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
                         receivedFirstGraphicsFrame = true;
                         handler.sendEmptyMessage(RemoteClientLibConstants.GRAPHICS_FIRST_FRAME_RECEIVED);
                     }
-                    viewable.reDraw(x, y, width, height);
-                    viewable.framebufferUpdated(bitmap.getWidth(), bitmap.getHeight());
+                    if (viewable != null) {
+                        viewable.reDraw(x, y, width, height);
+                        viewable.framebufferUpdated(bitmap.getWidth(), bitmap.getHeight());
+                    }
                 }
             }
         }

@@ -9,10 +9,8 @@ import com.iiordanov.bVNC.Utils;
 import com.undatech.opaque.InputCarriable;
 import com.undatech.opaque.RfbConnectable;
 import com.undatech.opaque.Viewable;
-import com.undatech.opaque.util.GeneralUtils;
 
 public class RemoteRdpPointer extends RemotePointer {
-    private static final String TAG = "RemoteRdpPointer";
 
     private final static int POINTER_FLAGS_WHEEL = 0x0200; // 512
     private final static int POINTER_FLAGS_HWHEEL = 0x0400;
@@ -123,7 +121,6 @@ public class RemoteRdpPointer extends RemotePointer {
     public void releaseButton(int x, int y, int metaState) {
         pointerMask = MOUSE_BUTTON_MOVE;
         sendPointerEvent(x, y, metaState, false);
-        prevPointerMask = 0;
     }
 
     /**
@@ -133,24 +130,17 @@ public class RemoteRdpPointer extends RemotePointer {
 
         int combinedMetaState = metaState | remoteInput.getKeyboard().getMetaState();
 
-        // Save the previous pointer mask other than action_move, so we can
-        // send it with the pointer flag "not down" to clear the action.
-        if (!isMoving) {
-            // If this is a new mouse down event, release previous button pressed to avoid confusing the remote OS.
-            if (prevPointerMask != 0 && prevPointerMask != pointerMask) {
-                int upPointerMask = prevPointerMask & ~POINTER_DOWN_MASK;
-                GeneralUtils.debugLog(this.debugLogging, TAG, "Sending mouse up event at: " + pointerX +
-                        ", " + pointerY + " with prevPointerMask: " + prevPointerMask + ", upPointerMask: " + upPointerMask);
-                protocomm.writePointerEvent(pointerX, pointerY, combinedMetaState, upPointerMask, false);
-            }
-            prevPointerMask = pointerMask;
-        }
-
         if (canvas != null) {
             canvas.invalidateMousePosition();
             setNewPointerPosition(x, y);
-            protocomm.writePointerEvent(pointerX, pointerY, combinedMetaState, MOUSE_BUTTON_MOVE | pointerMask, false);
-            protocomm.writePointerEvent(pointerX, pointerY, combinedMetaState, pointerMask, false);
+            protocomm.writePointerEvent(pointerX, pointerY, combinedMetaState, MOUSE_BUTTON_MOVE, false);
+            if (!isMoving) {
+                if (prevPointerMask != 0)
+                    protocomm.writePointerEvent(pointerX, pointerY, combinedMetaState, prevPointerMask & ~POINTER_DOWN_MASK, false);
+                prevPointerMask = pointerMask == MOUSE_BUTTON_MOVE ? 0 : pointerMask;
+                if (prevPointerMask != 0)
+                    protocomm.writePointerEvent(pointerX, pointerY, combinedMetaState, prevPointerMask, false);
+            }
             canvas.invalidateMousePosition();
         }
     }

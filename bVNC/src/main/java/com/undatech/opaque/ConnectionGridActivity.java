@@ -101,6 +101,12 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
     GetTextFragment getNewPassword = null;
     private Context appContext;
     private GridView gridView;
+    private final android.database.DataSetObserver sessionChanges = new android.database.DataSetObserver() {
+        @Override public void onChanged() {
+            if (gridView != null && gridView.getAdapter() instanceof LabeledImageApapter adapter)
+                adapter.notifyDataSetChanged();
+        }
+    };
     private EditText search;
     private boolean togglingMasterPassword = false;
     private View addNewConnection = null;
@@ -389,6 +395,16 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
                     }
                     onResume();
                 }, null);
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        if (Utils.isFoldable(this)) com.iiordanov.bVNC.DesktopSessions.changes.registerObserver(sessionChanges);
+    }
+
+    @Override protected void onStop() {
+        if (Utils.isFoldable(this)) com.iiordanov.bVNC.DesktopSessions.changes.unregisterObserver(sessionChanges);
+        super.onStop();
     }
 
     @Override
@@ -818,6 +834,25 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
     public void moreApps(View item) {
         if (Utils.isFoldable(this)) return;
         startUriIntent(this, "market://search?q=pub:\"Iordan Iordanov (Undatech)\"");
+    }
+
+    public void openSessionJournal(MenuItem item) {
+        if (Utils.querySharedPreferenceBoolean(this, Constants.masterPasswordEnabledTag)
+                && Database.getPassword().isEmpty()) return;
+        String history = com.iiordanov.bVNC.SessionJournal.read(this);
+        AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle(R.string.fold_log_title)
+                .setPositiveButton(android.R.string.ok, null);
+        if (history.isEmpty()) {
+            dialog.setMessage(R.string.fold_log_empty);
+        } else {
+            dialog.setMessage(history.trim()).setNeutralButton(android.R.string.copy,
+                    (ignored, which) -> setClipboard(this, history));
+        }
+        AlertDialog shown = dialog.show();
+        android.widget.TextView message = shown.findViewById(android.R.id.message);
+        if (message != null && message.getParent() instanceof android.widget.ScrollView scroll) {
+            scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+        }
     }
 
     public void openFoldReleases(MenuItem item) {

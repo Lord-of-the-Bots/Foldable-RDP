@@ -1,5 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
+  <string name="fold_failure_details">Show error details</string>
+  <string name="fold_session_disconnected">Disconnected</string>
   <string name="fold_updates">Check for updates on GitHub</string>
   <string name="fold_build_label" translatable="false">@string/fold_app_name</string>
   <string name="fold_file_progress">File transfer notifications</string>
@@ -87,4 +89,41 @@
     <item>0</item><item>1</item><item>5</item><item>15</item>
     <item>30</item><item>60</item><item>240</item><item>1440</item>
   </string-array>
+  <string name="fold_log_title">Connection log</string>
+  <string name="fold_log_empty">No connections recorded yet.</string>
+  <string name="fold_log_unknown_address">Address unknown</string>
+  <string name="fold_log_start">Connecting</string>
+  <string name="fold_log_retry">Reconnecting</string>
+  <string name="fold_log_document_target">Address from RDP file</string>
+  <string name="fold_log_connected">Connected</string>
+  <string name="fold_log_timeout">Disconnected by the background timer</string>
+  <string name="fold_log_manual">Disconnected by the user</string>
+  <string name="fold_log_cancel">Connection attempt cancelled by the user</string>
+  <string name="fold_log_display">Disconnected after a remote display driver error</string>
+  <string name="fold_log_failure">Connection closed after a client error</string>
+  <string name="fold_log_network">Lost connection to the computer</string>
+  <string name="fold_log_retry_failed">Reconnect attempts exhausted</string>
+  <string name="fold_log_disconnected">RDP connection ended</string>
+  <string name="fold_log_connect_failed">Could not establish an RDP connection</string>
+  <string name="fold_log_auth">Authentication failed</string>
+  <string name="fold_log_credentials">Connection paused for credentials</string>
+  <string name="fold_log_cert">Certificate rejected by the user</string>
+  <string name="fold_log_window">Client closed the connection when the session window was destroyed</string>
+  <string name="fold_log_recreate">Client closed the old connection to recreate the session window</string>
+  <string name="fold_log_process">App restarted with an unfinished session. Disconnect time and cause unknown.</string>
+  <string name="fold_log_server_disconnect">Windows requested a disconnect</string>
+  <string name="fold_log_server_logoff">Windows ended the user session</string>
+  <string name="fold_log_server_idle">Windows idle timeout</string>
+  <string name="fold_log_server_limit">Windows session time limit reached</string>
+  <string name="fold_log_replaced">Windows replaced the connection with another connection</string>
+  <string name="fold_log_server_user">Windows reported a user disconnect</string>
+  <string name="fold_log_no_code">No disconnect code supplied</string>
+  <string name="fold_log_background">App in background</string>
+  <string name="fold_log_hidden">Session window hidden</string>
+  <string name="fold_log_ssh_key">SSH host key rejected by the user</string>
+  <string name="fold_account_locked">Windows reports that the account is locked.</string>
+  <string name="fold_unlock_question">After the account is unlocked, you can try to sign in once.</string>
+  <string name="fold_try_once">Try once</string>
+  <string name="fold_log_detached">Session window released. Connection kept open</string>
+  <string name="fold_log_attached">Session window restored on the existing connection</string>
 </resources>

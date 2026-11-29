@@ -115,6 +115,7 @@ abstract public class RemoteConnection implements PointerInputHandler, KeyInputH
             @Override public void cancel() {
                 if (!isShowing()) return;
                 super.cancel();
+                if (context instanceof com.iiordanov.bVNC.RemoteCanvasActivity desktop) desktop.logSessionEvent(R.string.fold_log_cancel, false, true);
                 // Stop this attempt before a queued retry gets another turn on the UI thread.
                 disconnectAndFinish();
             }
@@ -234,7 +235,9 @@ abstract public class RemoteConnection implements PointerInputHandler, KeyInputH
      */
     public void showFatalMessageAndQuit(final String error) {
         closeConnection();
-        handler.post(() -> Utils.showFatalErrorMessage(context, error));
+        if (Utils.isFoldable(context) && context instanceof com.iiordanov.bVNC.RemoteCanvasActivity desktop) {
+            desktop.runOnUiThread(() -> desktop.desktopFailed(android.text.Html.fromHtml(error.replace("\n", "<br>"))));
+        } else handler.post(() -> Utils.showFatalErrorMessage(context, error));
     }
 
     /**
