@@ -264,7 +264,7 @@ BOOL remote_shadow_prepare_connect(rdpContext* context, UINT32 session_id, BOOL 
     if (!settings->Username || !*settings->Username || !settings->Password || !*settings->Password) {
         if (context->instance->Authenticate) {
             context->instance->Authenticate(context->instance, &settings->Username,
-                                            &settings->Domain, &settings->Password);
+                                            &settings->Password, &settings->Domain);
         }
     }
     if (!settings->Username || !*settings->Username || !settings->Password || !*settings->Password) {

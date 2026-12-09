@@ -210,7 +210,8 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     private float gestureSpan, gestureFocusX, gestureFocusY;
     private float gestureStartX0, gestureStartY0, gestureStartX1, gestureStartY1;
     private final Runnable desktopResize = () -> {
-        if (!recordedDesktopSession || desktopStopped || remoteConnection == null || isFinishing() || canvas == null) return;
+        if (!recordedDesktopSession || desktopStopped || remoteConnection == null || isFinishing() || canvas == null
+                || isShadowSession()) return;
         // Use the window target; the child canvas may still have pre-rotation bounds.
         int width = lastDesktopWidth, height = lastDesktopHeight;
         if (!RdpViewport.validSize(width, height)) return;
@@ -286,8 +287,12 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
         }
     };
 
+    private boolean isShadowSession() {
+        return connection != null && connection.getShadowMode();
+    }
+
     private void scheduleDesktopResize() {
-        if (handler == null || desktopDock == null || desktopStopped) return;
+        if (handler == null || desktopDock == null || desktopStopped || isShadowSession()) return;
         desktopResizeGeneration++;
         handler.removeCallbacks(desktopResize);
         handler.removeCallbacks(desktopResizeRetry);
@@ -302,12 +307,13 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     }
 
     public void onDesktopFrame(int width, int height) {
+        boolean shadow = isShadowSession();
         if (!recordedDesktopSession) {
             recordedDesktopSession = true;
             rememberDesktopOptions();
-            scheduleDesktopResize();
+            if (!shadow) scheduleDesktopResize();
         }
-        if (resizeCover != null && width == requestedDesktopWidth && height == requestedDesktopHeight) {
+        if (resizeCover != null && (shadow || (width == requestedDesktopWidth && height == requestedDesktopHeight))) {
             resizeCover.setVisibility(View.GONE);
             handler.removeCallbacks(desktopResizeTimeout);
         }
@@ -1406,10 +1412,14 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
             lastDesktopWidth = width; lastDesktopHeight = height;
             lastDesktopRotation = rotation;
             if (RdpViewport.validSize(width, height)) {
-                requestedDesktopWidth = width & ~1;
-                requestedDesktopHeight = height;
-                resizeCover.setVisibility(View.VISIBLE);
-                scheduleDesktopResize();
+                if (isShadowSession()) {
+                    if (resizeCover != null) resizeCover.setVisibility(View.GONE);
+                } else {
+                    requestedDesktopWidth = width & ~1;
+                    requestedDesktopHeight = height;
+                    resizeCover.setVisibility(View.VISIBLE);
+                    scheduleDesktopResize();
+                }
             }
         }
     }

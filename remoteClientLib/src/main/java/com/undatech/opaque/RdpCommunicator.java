@@ -818,7 +818,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
         Log.d(TAG, "OnVerifiyCertificate called.");
         if (shadowMode && session != null && !disconnectRequested && !ending) {
             String pinned = RdpDisplayControl.shadowCertificateFingerprint(session.getInstance());
-            if (pinned != null && pinned.equalsIgnoreCase(fingerprint)) return 2;
+            if (pinned != null && pinned.equalsIgnoreCase(fingerprint)) return 1;
         }
         if (viewable == null || disconnectRequested || ending) return 0;
         certificateAccepted = false;

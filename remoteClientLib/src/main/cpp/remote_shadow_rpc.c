@@ -589,7 +589,11 @@ static void capture_smb_peer_ip(struct smb2_context* smb2, char* peer_ip, size_t
         inet_ntop(AF_INET, &in4->sin_addr, peer_ip, (socklen_t)peer_ip_len);
     } else if (ss.ss_family == AF_INET6) {
         const struct sockaddr_in6* in6 = (const struct sockaddr_in6*)&ss;
-        inet_ntop(AF_INET6, &in6->sin6_addr, peer_ip, (socklen_t)peer_ip_len);
+        if (IN6_IS_ADDR_V4MAPPED(&in6->sin6_addr)) {
+            inet_ntop(AF_INET, &in6->sin6_addr.s6_addr[12], peer_ip, (socklen_t)peer_ip_len);
+        } else {
+            inet_ntop(AF_INET6, &in6->sin6_addr, peer_ip, (socklen_t)peer_ip_len);
+        }
     }
 }
 

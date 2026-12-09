@@ -212,9 +212,12 @@ static BOOL pre_connect(freerdp* instance) {
     }
     release_state(state);
     if (!original) return FALSE;
-    freerdp_settings_set_bool(instance->settings, FreeRDP_MultiTouchInput, TRUE);
-    if (!freerdp_settings_set_bool(instance->settings, FreeRDP_SupportDisplayControl, TRUE) ||
-        !freerdp_settings_set_bool(instance->settings, FreeRDP_DynamicResolutionUpdate, TRUE)) return FALSE;
+    freerdp_settings_set_bool(instance->settings, FreeRDP_MultiTouchInput,
+                              shadow_mode ? shadow_control : TRUE);
+    if (!freerdp_settings_set_bool(instance->settings, FreeRDP_SupportDisplayControl,
+                                   shadow_mode ? FALSE : TRUE) ||
+        !freerdp_settings_set_bool(instance->settings, FreeRDP_DynamicResolutionUpdate,
+                                   shadow_mode ? FALSE : TRUE)) return FALSE;
     if (shadow_mode) {
         char* cert_fp = NULL;
         char shadow_err[512] = {0};
@@ -243,11 +246,24 @@ static BOOL pre_connect(freerdp* instance) {
         if (state) state->subscribed = TRUE;
         release_state(state);
     }
+    if (shadow_mode) {
+        /* FreeRDP 2.x loads remdesk when RemoteAssistanceMode is set; remdesk aborts on
+         * REMDESK_CTL_VERSIONINFO when RemoteAssistancePassStub is NULL, while non-NULL
+         * PassStub makes info.c send AlternateShell="*" which RdpSa.exe drops. */
+        freerdp_settings_set_bool(instance->settings, FreeRDP_RemoteAssistanceMode, FALSE);
+        freerdp_settings_set_bool(instance->settings, FreeRDP_RemdeskVirtualChannel, FALSE);
+        freerdp_settings_set_bool(instance->settings, FreeRDP_EncomspVirtualChannel, FALSE);
+    }
     BOOL ok = original(instance);
     if (ok && shadow_mode) {
-        /* freerdp_client_load_addins disables NLA for RemoteAssistanceMode; RpcShadow2 requires NLA. */
+        freerdp_settings_set_bool(instance->settings, FreeRDP_RemoteAssistanceMode, TRUE);
+        freerdp_settings_set_bool(instance->settings, FreeRDP_RemoteAssistanceRequestControl, shadow_control);
         freerdp_settings_set_bool(instance->settings, FreeRDP_NlaSecurity, TRUE);
         freerdp_settings_set_bool(instance->settings, FreeRDP_TlsSecurity, TRUE);
+        freerdp_settings_set_bool(instance->settings, FreeRDP_RdpSecurity, FALSE);
+        freerdp_settings_set_bool(instance->settings, FreeRDP_ExtSecurity, FALSE);
+        freerdp_settings_set_bool(instance->settings, FreeRDP_UseRdpSecurityLayer, FALSE);
+        freerdp_settings_set_bool(instance->settings, FreeRDP_NegotiateSecurityLayer, TRUE);
         free(instance->settings->AlternateShell);
         instance->settings->AlternateShell = NULL;
     }
