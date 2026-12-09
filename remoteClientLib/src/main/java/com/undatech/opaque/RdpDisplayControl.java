@@ -29,5 +29,9 @@ final class RdpDisplayControl {
     static final int DISPLAY_DRIVER_FAILURE = 3;
     static native int disconnectReason(long instance, boolean wasConnected);
     static native long errorCodes(long instance);
+    static native void configureShadow(long instance, boolean enabled, long sessionId,
+                                       boolean control, boolean noConsentPrompt);
+    static native String shadowCertificateFingerprint(long instance);
+    static native String shadowError(long instance);
     static native void detach(long instance);
 }

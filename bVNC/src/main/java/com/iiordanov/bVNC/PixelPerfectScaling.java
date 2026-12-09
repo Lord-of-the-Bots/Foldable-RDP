@@ -20,6 +20,7 @@ final class PixelPerfectScaling extends AbstractScaling {
         canvas.shiftX = canvas.shiftY = 0;
         canvas.setImageMatrix(matrix);
         canvas.resetScroll();
+        canvas.invalidate();
     }
 
     @Override public void changeZoom(RemoteCanvasActivity activity, float factor, float fx, float fy) {

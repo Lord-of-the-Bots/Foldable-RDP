@@ -33,7 +33,7 @@ public abstract class AbstractConnectionBean extends com.antlersoft.android.dbim
     public static final String TAG = "AbstractConnectionBean";
 
     public static final String GEN_TABLE_NAME = "CONNECTION_BEAN";
-    public static final int GEN_COUNT = 107;
+    public static final int GEN_COUNT = 111;
 
     // Field constants
     public static final String GEN_FIELD__ID = "_id";
@@ -258,6 +258,14 @@ public abstract class AbstractConnectionBean extends com.antlersoft.android.dbim
     public static final int GEN_ID_SVNCENABLED = 105;
     public static final String GEN_FIELD_KEEPSVNCPASSPHRASE = "KEEPSVNCPASSPHRASE";
     public static final int GEN_ID_KEEPSVNCPASSPHRASE = 106;
+    public static final String GEN_FIELD_SHADOWMODE = "SHADOWMODE";
+    public static final int GEN_ID_SHADOWMODE = 107;
+    public static final String GEN_FIELD_SHADOWSESSIONID = "SHADOWSESSIONID";
+    public static final int GEN_ID_SHADOWSESSIONID = 108;
+    public static final String GEN_FIELD_SHADOWCONTROL = "SHADOWCONTROL";
+    public static final int GEN_ID_SHADOWCONTROL = 109;
+    public static final String GEN_FIELD_SHADOWNOCONSENT = "SHADOWNOCONSENT";
+    public static final int GEN_ID_SHADOWNOCONSENT = 110;
 
     // SQL Command for creating the table
     public static String GEN_CREATE = "CREATE TABLE CONNECTION_BEAN (" +
@@ -367,7 +375,11 @@ public abstract class AbstractConnectionBean extends com.antlersoft.android.dbim
             "CLIENTAUTHENABLED BOOLEAN," +
             "SVNCPASSPHRASE TEXT," +
             "SVNCENABLED BOOLEAN," +
-            "KEEPSVNCPASSPHRASE BOOLEAN" +
+            "KEEPSVNCPASSPHRASE BOOLEAN," +
+            "SHADOWMODE BOOLEAN," +
+            "SHADOWSESSIONID INTEGER," +
+            "SHADOWCONTROL BOOLEAN," +
+            "SHADOWNOCONSENT BOOLEAN" +
             ")";
 
     // Members corresponding to defined fields
@@ -482,6 +494,10 @@ public abstract class AbstractConnectionBean extends com.antlersoft.android.dbim
     private String gen_svncPassphrase;
     private boolean gen_svncEnabled;
     private boolean gen_keepSvncPassphrase = true;
+    private boolean gen_shadowMode;
+    private long gen_shadowSessionId;
+    private boolean gen_shadowControl;
+    private boolean gen_shadowNoConsentPrompt;
 
     /**
      * Marks the connection as a profile not to be persisted to disk. When true, subclasses
@@ -1076,6 +1092,38 @@ public abstract class AbstractConnectionBean extends com.antlersoft.android.dbim
         gen_consoleMode = arg_consoleMode;
     }
 
+    public boolean getShadowMode() {
+        return gen_shadowMode;
+    }
+
+    public void setShadowMode(boolean arg_shadowMode) {
+        gen_shadowMode = arg_shadowMode;
+    }
+
+    public long getShadowSessionId() {
+        return gen_shadowSessionId;
+    }
+
+    public void setShadowSessionId(long arg_shadowSessionId) {
+        gen_shadowSessionId = arg_shadowSessionId;
+    }
+
+    public boolean getShadowControl() {
+        return gen_shadowControl;
+    }
+
+    public void setShadowControl(boolean arg_shadowControl) {
+        gen_shadowControl = arg_shadowControl;
+    }
+
+    public boolean getShadowNoConsentPrompt() {
+        return gen_shadowNoConsentPrompt;
+    }
+
+    public void setShadowNoConsentPrompt(boolean arg_shadowNoConsentPrompt) {
+        gen_shadowNoConsentPrompt = arg_shadowNoConsentPrompt;
+    }
+
     public boolean getEnableSound() {
         return gen_enableSound;
     }
@@ -1492,6 +1540,10 @@ public abstract class AbstractConnectionBean extends com.antlersoft.android.dbim
         values.put(GEN_FIELD_SVNCPASSPHRASE, this.gen_svncPassphrase);
         values.put(GEN_FIELD_SVNCENABLED, (this.gen_svncEnabled));
         values.put(GEN_FIELD_KEEPSVNCPASSPHRASE, (this.gen_keepSvncPassphrase));
+        values.put(GEN_FIELD_SHADOWMODE, (this.gen_shadowMode));
+        values.put(GEN_FIELD_SHADOWSESSIONID, (this.gen_shadowSessionId));
+        values.put(GEN_FIELD_SHADOWCONTROL, (this.gen_shadowControl));
+        values.put(GEN_FIELD_SHADOWNOCONSENT, (this.gen_shadowNoConsentPrompt));
 
         return values;
     }
@@ -1620,6 +1672,10 @@ public abstract class AbstractConnectionBean extends com.antlersoft.android.dbim
         result[104] = cursor.getColumnIndex(GEN_FIELD_SVNCPASSPHRASE);
         result[105] = cursor.getColumnIndex(GEN_FIELD_SVNCENABLED);
         result[106] = cursor.getColumnIndex(GEN_FIELD_KEEPSVNCPASSPHRASE);
+        result[107] = cursor.getColumnIndex(GEN_FIELD_SHADOWMODE);
+        result[108] = cursor.getColumnIndex(GEN_FIELD_SHADOWSESSIONID);
+        result[109] = cursor.getColumnIndex(GEN_FIELD_SHADOWCONTROL);
+        result[110] = cursor.getColumnIndex(GEN_FIELD_SHADOWNOCONSENT);
 
         return result;
     }
@@ -1953,6 +2009,18 @@ public abstract class AbstractConnectionBean extends com.antlersoft.android.dbim
         if (columnIndices[GEN_ID_KEEPSVNCPASSPHRASE] >= 0 && !cursor.isNull(columnIndices[GEN_ID_KEEPSVNCPASSPHRASE])) {
             gen_keepSvncPassphrase = cursor.getInt(columnIndices[GEN_ID_KEEPSVNCPASSPHRASE]) != 0;
         }
+        if (columnIndices[GEN_ID_SHADOWMODE] >= 0 && !cursor.isNull(columnIndices[GEN_ID_SHADOWMODE])) {
+            gen_shadowMode = cursor.getInt(columnIndices[GEN_ID_SHADOWMODE]) != 0;
+        }
+        if (columnIndices[GEN_ID_SHADOWSESSIONID] >= 0 && !cursor.isNull(columnIndices[GEN_ID_SHADOWSESSIONID])) {
+            gen_shadowSessionId = cursor.getLong(columnIndices[GEN_ID_SHADOWSESSIONID]);
+        }
+        if (columnIndices[GEN_ID_SHADOWCONTROL] >= 0 && !cursor.isNull(columnIndices[GEN_ID_SHADOWCONTROL])) {
+            gen_shadowControl = cursor.getInt(columnIndices[GEN_ID_SHADOWCONTROL]) != 0;
+        }
+        if (columnIndices[GEN_ID_SHADOWNOCONSENT] >= 0 && !cursor.isNull(columnIndices[GEN_ID_SHADOWNOCONSENT])) {
+            gen_shadowNoConsentPrompt = cursor.getInt(columnIndices[GEN_ID_SHADOWNOCONSENT]) != 0;
+        }
     }
 
     /**
@@ -2073,6 +2141,15 @@ public abstract class AbstractConnectionBean extends com.antlersoft.android.dbim
         gen_svncEnabled = svncEnabled != null && svncEnabled;
         Boolean keepSvncPassphrase = values.getAsBoolean(GEN_FIELD_KEEPSVNCPASSPHRASE);
         gen_keepSvncPassphrase = keepSvncPassphrase == null || keepSvncPassphrase;
+        gen_shadowMode = boolOr(values, GEN_FIELD_SHADOWMODE, false);
+        gen_shadowSessionId = longOr(values, GEN_FIELD_SHADOWSESSIONID, 0L);
+        gen_shadowControl = boolOr(values, GEN_FIELD_SHADOWCONTROL, false);
+        gen_shadowNoConsentPrompt = boolOr(values, GEN_FIELD_SHADOWNOCONSENT, false);
+    }
+
+    private static long longOr(android.content.ContentValues values, String key, long defaultValue) {
+        Long l = values.getAsLong(key);
+        return l != null ? l : defaultValue;
     }
 
     private static boolean boolOr(android.content.ContentValues values, String key, boolean defaultValue) {

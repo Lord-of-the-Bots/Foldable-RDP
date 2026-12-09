@@ -143,6 +143,10 @@ public class ConnectionBean extends AbstractConnectionBean implements Comparable
         setMenuAnimation(false);
         setVisualStyles(false);
         setConsoleMode(false);
+        setShadowMode(false);
+        setShadowSessionId(0);
+        setShadowControl(false);
+        setShadowNoConsentPrompt(false);
         setRedirectSdCard(false);
         setEnableSound(false);
         setEnableRecording(false);

@@ -189,6 +189,7 @@ public class RemoteCanvas extends AppCompatImageView implements Viewable {
                 if (myDrawable != null) {
                     Log.d(TAG, "drawableSetter myDrawable not null");
                     myDrawable.setImageDrawable(RemoteCanvas.this);
+                    RemoteCanvas.this.invalidate();
                 } else {
                     Log.e(TAG, "drawableSetter myDrawable is null");
                     displayOnScreenMessageLongDuration(R.string.error_out_of_memory);
@@ -738,6 +739,11 @@ public class RemoteCanvas extends AppCompatImageView implements Viewable {
     public void reDraw(int x, int y, int w, int h) {
         //Log.i(TAG, "reDraw called: " + x + ", " + y + " + " + w + "x" + h);
         long timeNow = System.currentTimeMillis();
+        if (getDrawable() == null || canvasZoomer == null) {
+            postInvalidate();
+            lastDraw = timeNow;
+            return;
+        }
         if (timeNow - lastDraw > 16.6666) {
             float scale = getZoomFactor();
             float shiftedX = x - shiftX;
@@ -759,6 +765,11 @@ public class RemoteCanvas extends AppCompatImageView implements Viewable {
     public void reDraw(float x, float y, float w, float h) {
         //Log.i(TAG, "reDraw float called: " + x + ", " + y + " + " + w + "x" + h);
         long timeNow = System.currentTimeMillis();
+        if (getDrawable() == null || canvasZoomer == null) {
+            postInvalidate();
+            lastDraw = timeNow;
+            return;
+        }
         if (timeNow - lastDraw > 16.6666) {
             float scale = getZoomFactor();
             float shiftedX = x - shiftX;
