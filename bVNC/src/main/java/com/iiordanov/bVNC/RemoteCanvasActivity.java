@@ -317,6 +317,7 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
             resizeCover.setVisibility(View.GONE);
             handler.removeCallbacks(desktopResizeTimeout);
         }
+        if (canvas != null) canvas.invalidate();
     }
 
     /**

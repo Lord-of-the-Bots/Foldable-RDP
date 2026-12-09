@@ -196,6 +196,28 @@ static void channel_disconnected(void* context, ChannelDisconnectedEventArgs* ev
     release_state(state);
 }
 
+static void session_activated(void* context, ActivatedEventArgs* e) {
+    (void)e;
+    rdpContext* rdp = (rdpContext*)context;
+    if (!rdp || !rdp->instance || !rdp->settings || !rdp->update) return;
+    DisplayState* state = acquire_state(rdp->instance, NULL);
+    BOOL shadow = state && state->shadow_mode;
+    release_state(state);
+    if (!shadow) return;
+    UINT32 w = rdp->settings->DesktopWidth;
+    UINT32 h = rdp->settings->DesktopHeight;
+    if (w == 0 || h == 0) return;
+    RECTANGLE_16 rect = {
+        0, 0,
+        (UINT16)(w > UINT16_MAX ? UINT16_MAX : w),
+        (UINT16)(h > UINT16_MAX ? UINT16_MAX : h)
+    };
+    /* RdpSa.exe on an idle shadowed session may send no initial frame until an input
+     * event or RefreshRect/SuppressOutput arrives once activation finishes. */
+    if (rdp->update->SuppressOutput) rdp->update->SuppressOutput(rdp, 1, &rect);
+    if (rdp->update->RefreshRect) rdp->update->RefreshRect(rdp, 1, &rect);
+}
+
 static BOOL pre_connect(freerdp* instance) {
     DisplayState* state = acquire_state(instance, NULL);
     pPreConnect original = state ? state->pre_connect : NULL;
@@ -268,6 +290,11 @@ static BOOL pre_connect(freerdp* instance) {
     if (!subscribed) {
         if (PubSub_SubscribeChannelConnected(instance->context->pubSub, channel_connected) != 0) return FALSE;
         if (PubSub_SubscribeChannelDisconnected(instance->context->pubSub, channel_disconnected) != 0) {
+            PubSub_UnsubscribeChannelConnected(instance->context->pubSub, channel_connected);
+            return FALSE;
+        }
+        if (PubSub_SubscribeActivated(instance->context->pubSub, session_activated) != 0) {
+            PubSub_UnsubscribeChannelDisconnected(instance->context->pubSub, channel_disconnected);
             PubSub_UnsubscribeChannelConnected(instance->context->pubSub, channel_connected);
             return FALSE;
         }
@@ -483,6 +510,7 @@ Java_com_undatech_opaque_RdpDisplayControl_detach(JNIEnv* env, jclass cls, jlong
     }
     pthread_mutex_unlock(&mutex);
     if (state && state->subscribed) {
+        PubSub_UnsubscribeActivated(instance->context->pubSub, session_activated);
         PubSub_UnsubscribeChannelConnected(instance->context->pubSub, channel_connected);
         PubSub_UnsubscribeChannelDisconnected(instance->context->pubSub, channel_disconnected);
     }
