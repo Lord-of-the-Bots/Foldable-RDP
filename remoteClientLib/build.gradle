@@ -1,5 +1,6 @@
 apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'
+apply from: file('smb2.gradle')
 
 // Top-level build file where you can add configuration options common to all sub-projects/modules.
 buildscript {
@@ -28,7 +29,10 @@ android {
         ndk.abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86' ,'x86_64'
         multiDexEnabled true
         externalNativeBuild {
-            cmake { arguments '-DANDROID_STL=c++_shared' }
+            cmake {
+                arguments '-DANDROID_STL=c++_shared',
+                    "-DSMB2_SOURCE_DIR=${layout.buildDirectory.dir('smb2/libsmb2-libsmb2-7.0.0').get().asFile.absolutePath.replace('\\', '/')}"
+            }
         }
     }
     ndkVersion '27.2.12479018'
@@ -53,6 +57,9 @@ android {
     }
 
     packaging {
+        jniLibs {
+            pickFirsts += ['**/libc++_shared.so']
+        }
         resources {
             excludes += ['META-INF/DEPENDENCIES']
         }

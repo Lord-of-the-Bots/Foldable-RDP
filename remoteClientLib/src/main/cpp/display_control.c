@@ -13,6 +13,7 @@
 #include <freerdp/gdi/gdi.h>
 #include <freerdp/update.h>
 #include "clipboard_channel.h"
+#include "remote_shadow.h"
 
 void rdp_cursor_register(rdpContext* context);
 
@@ -32,6 +33,13 @@ typedef struct DisplayState {
     UINT64 max_area;
     BOOL ready, subscribed, sent_on_channel;
     UINT last_send_error;
+    BOOL shadow_mode;
+    UINT32 shadow_session_id;
+    BOOL shadow_control;
+    BOOL shadow_no_consent;
+    char* shadow_cert_fp;
+    char shadow_error[512];
+    int shadow_failure_reason;
     struct DisplayState* next;
 } DisplayState;
 
@@ -192,23 +200,59 @@ static BOOL pre_connect(freerdp* instance) {
     DisplayState* state = acquire_state(instance, NULL);
     pPreConnect original = state ? state->pre_connect : NULL;
     BOOL subscribed = state && state->subscribed;
+    BOOL shadow_mode = state && state->shadow_mode;
+    UINT32 shadow_session_id = state ? state->shadow_session_id : 0;
+    BOOL shadow_control = state && state->shadow_control;
+    BOOL shadow_no_consent = state && state->shadow_no_consent;
+    if (state) {
+        free(state->shadow_cert_fp);
+        state->shadow_cert_fp = NULL;
+        state->shadow_error[0] = '\0';
+        state->shadow_failure_reason = SHADOW_FAILURE_OTHER;
+    }
     release_state(state);
     if (!original) return FALSE;
     freerdp_settings_set_bool(instance->settings, FreeRDP_MultiTouchInput, TRUE);
     if (!freerdp_settings_set_bool(instance->settings, FreeRDP_SupportDisplayControl, TRUE) ||
         !freerdp_settings_set_bool(instance->settings, FreeRDP_DynamicResolutionUpdate, TRUE)) return FALSE;
-    if (subscribed) return original(instance);
-    if (PubSub_SubscribeChannelConnected(instance->context->pubSub, channel_connected) != 0) return FALSE;
-    if (PubSub_SubscribeChannelDisconnected(instance->context->pubSub, channel_disconnected) != 0) {
-        PubSub_UnsubscribeChannelConnected(instance->context->pubSub, channel_connected);
-        return FALSE;
+    if (shadow_mode) {
+        char* cert_fp = NULL;
+        char shadow_err[512] = {0};
+        int shadow_reason = SHADOW_FAILURE_OTHER;
+        BOOL prepared = remote_shadow_prepare_connect(
+            instance->context, shadow_session_id, shadow_control, shadow_no_consent,
+            &cert_fp, shadow_err, sizeof(shadow_err), &shadow_reason);
+        state = acquire_state(instance, NULL);
+        if (state) {
+            state->shadow_cert_fp = cert_fp;
+            snprintf(state->shadow_error, sizeof(state->shadow_error), "%s", shadow_err);
+            state->shadow_failure_reason = shadow_reason;
+            cert_fp = NULL;
+        }
+        release_state(state);
+        free(cert_fp);
+        if (!prepared) return FALSE;
     }
-    state = acquire_state(instance, NULL);
-    if (state) state->subscribed = TRUE;
-    release_state(state);
+    if (!subscribed) {
+        if (PubSub_SubscribeChannelConnected(instance->context->pubSub, channel_connected) != 0) return FALSE;
+        if (PubSub_SubscribeChannelDisconnected(instance->context->pubSub, channel_disconnected) != 0) {
+            PubSub_UnsubscribeChannelConnected(instance->context->pubSub, channel_connected);
+            return FALSE;
+        }
+        state = acquire_state(instance, NULL);
+        if (state) state->subscribed = TRUE;
+        release_state(state);
+    }
     BOOL ok = original(instance);
+    if (ok && shadow_mode) {
+        /* freerdp_client_load_addins disables NLA for RemoteAssistanceMode; RpcShadow2 requires NLA. */
+        freerdp_settings_set_bool(instance->settings, FreeRDP_NlaSecurity, TRUE);
+        freerdp_settings_set_bool(instance->settings, FreeRDP_TlsSecurity, TRUE);
+        free(instance->settings->AlternateShell);
+        instance->settings->AlternateShell = NULL;
+    }
     // Android installs its cliprdr callbacks in PreConnect. Register our listener after it.
-    if (ok) clipboard_subscribe(instance);
+    if (ok && !subscribed) clipboard_subscribe(instance);
     return ok;
 }
 
@@ -329,6 +373,12 @@ Java_com_undatech_opaque_RdpDisplayControl_disconnectReason(JNIEnv* env, jclass 
     DisplayState* state = acquire_state((freerdp*)(uintptr_t)handle, NULL);
     jint reason = OTHER_FAILURE;
     if (state) {
+        if (state->shadow_mode && state->shadow_error[0] != '\0') {
+            reason = state->shadow_failure_reason == SHADOW_FAILURE_CREDENTIALS
+                ? CREDENTIALS_REQUIRED : OTHER_FAILURE;
+            release_state(state);
+            return reason;
+        }
         UINT32 info = freerdp_error_info(state->instance);
         UINT32 error = freerdp_get_last_error(state->instance->context);
         if (info == ERRINFO_CLOSE_STACK_ON_DRIVER_FAILURE) {
@@ -387,7 +437,41 @@ Java_com_undatech_opaque_RdpDisplayControl_detach(JNIEnv* env, jclass cls, jlong
         PubSub_UnsubscribeChannelDisconnected(instance->context->pubSub, channel_disconnected);
     }
     if (state) {
+        free(state->shadow_cert_fp);
         pthread_mutex_destroy(&state->lock);
         free(state);
     }
+}
+
+JNIEXPORT void JNICALL
+Java_com_undatech_opaque_RdpDisplayControl_configureShadow(JNIEnv* env, jclass cls, jlong handle,
+                                                         jboolean enabled, jlong session_id,
+                                                         jboolean control, jboolean no_consent) {
+    DisplayState* state = acquire_state((freerdp*)(uintptr_t)handle, NULL);
+    if (state) {
+        state->shadow_mode = enabled ? TRUE : FALSE;
+        state->shadow_session_id = session_id >= 0 ? (UINT32)session_id : 0;
+        state->shadow_control = control ? TRUE : FALSE;
+        state->shadow_no_consent = no_consent ? TRUE : FALSE;
+    }
+    release_state(state);
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_undatech_opaque_RdpDisplayControl_shadowCertificateFingerprint(JNIEnv* env, jclass cls,
+                                                                            jlong handle) {
+    DisplayState* state = acquire_state((freerdp*)(uintptr_t)handle, NULL);
+    jstring result = (state && state->shadow_cert_fp)
+        ? (*env)->NewStringUTF(env, state->shadow_cert_fp) : NULL;
+    release_state(state);
+    return result;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_undatech_opaque_RdpDisplayControl_shadowError(JNIEnv* env, jclass cls, jlong handle) {
+    DisplayState* state = acquire_state((freerdp*)(uintptr_t)handle, NULL);
+    jstring result = (state && state->shadow_error[0] != '\0')
+        ? (*env)->NewStringUTF(env, state->shadow_error) : NULL;
+    release_state(state);
+    return result;
 }

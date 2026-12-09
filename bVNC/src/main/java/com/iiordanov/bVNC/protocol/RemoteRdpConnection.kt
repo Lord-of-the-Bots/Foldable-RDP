@@ -139,6 +139,10 @@ class RemoteRdpConnection(
             connection.remoteFx, connection.enableGfx, connection.enableGfxH264,
             connection.rdpColor, connection.desktopScalePercentage, App.debugLog
         )
+        transport.setShadowParameters(
+            connection.shadowMode, connection.shadowSessionId,
+            connection.shadowControl, connection.shadowNoConsentPrompt
+        )
         val document = connection.connectionConfigFile?.let(Uri::parse)
         if (Utils.isFoldable(context) && document != null && RdpConfigFile.accepts(document)) {
             val copy = RdpConfigFile.copy(context, document)

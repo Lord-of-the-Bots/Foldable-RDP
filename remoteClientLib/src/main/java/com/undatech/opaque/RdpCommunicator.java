@@ -60,9 +60,12 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     private boolean ending;
     private int disconnectReasonBeforeStop;
     private long lastLayoutBeforeStop, errorCodesBeforeStop, layoutRequest;
+    private String shadowErrorBeforeStop;
     private int initialWidth, initialHeight;
     private int desktopModifiers;
     private int certificateRequest;
+    private boolean shadowMode, shadowControl, shadowNoConsentPrompt;
+    private long shadowSessionId;
 
     public void enableNetworkRecovery() {
         networkRecoveryEnabled = true;
@@ -203,7 +206,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
 
     @Override
     public synchronized void writePointerEvent(int x, int y, int metaState, int pointerMask, boolean rel) {
-        if (!isActiveSession(session.getInstance())) return;
+        if ((shadowMode && !shadowControl) || !isActiveSession(session.getInstance())) return;
         this.metaState = metaState;
         boolean down = (pointerMask & RemotePointer.POINTER_DOWN_MASK) != 0;
         boolean wheel = (pointerMask & 0x0600) != 0;
@@ -322,6 +325,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     // KeyboardMapper.KeyProcessingListener implementation
     @Override
     public synchronized void processVirtualKey(int virtualKeyCode, boolean down) {
+        if (shadowMode && !shadowControl) return;
         GeneralUtils.debugLog(this.debugLogging, TAG, "processVirtualKey: " +
                 "Processing VK key: " + virtualKeyCode + ". Is it down: " + down);
 
@@ -357,6 +361,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
 
     @Override
     public synchronized void processUnicodeKey(int unicodeKey, boolean down, boolean suppressMetaState) {
+        if (shadowMode && !shadowControl) return;
         GeneralUtils.debugLog(this.debugLogging, TAG, "processUnicodeKey: " +
                 "Processing unicode key: " + unicodeKey + ", down: " + down +
                 ", metaState: " + metaState + ", suppressMetaState: " + suppressMetaState);
@@ -450,6 +455,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     }
 
     public synchronized boolean sendTouchContact(int action, int id, int x, int y) {
+        if (shadowMode && !shadowControl) return false;
         return session != null && isActiveSession(session.getInstance())
                 && RdpDisplayControl.touch(session.getInstance(), action, id, x, y);
     }
@@ -466,10 +472,15 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
         disconnectReasonBeforeStop = 0;
         lastLayoutBeforeStop = 0;
         errorCodesBeforeStop = 0;
+        shadowErrorBeforeStop = null;
         receivedFirstGraphicsFrame = false;
         if (!RdpDisplayControl.attach(session.getInstance())) {
             GlobalApp.freeSession(session.getInstance());
             throw new IllegalStateException("Unable to initialize RDP Display Control");
+        }
+        if (shadowMode) {
+            RdpDisplayControl.configureShadow(session.getInstance(), true, shadowSessionId,
+                    shadowControl, shadowNoConsentPrompt);
         }
         session.setUIEventListener(this);
         updateCursor(session, null, 0, 0, 0, 0, false);
@@ -546,10 +557,26 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
 
         BookmarkBase.AdvancedSettings advancedSettings = bookmark.getAdvancedSettings();
         advancedSettings.setRedirectSDCard(redirectSdCard);
-        advancedSettings.setConsoleMode(consoleMode);
+        advancedSettings.setConsoleMode(consoleMode && !shadowMode);
         advancedSettings.setRedirectSound(redirectSound);
         advancedSettings.setRedirectMicrophone(enableRecording);
         advancedSettings.setSecurity(connection.getRdpSecurity());
+    }
+
+    public synchronized void setShadowParameters(
+            boolean shadowMode, long shadowSessionId, boolean shadowControl, boolean shadowNoConsentPrompt
+    ) {
+        this.shadowMode = shadowMode;
+        this.shadowSessionId = shadowSessionId;
+        this.shadowControl = shadowControl;
+        this.shadowNoConsentPrompt = shadowNoConsentPrompt;
+        if (session != null) {
+            RdpDisplayControl.configureShadow(session.getInstance(), shadowMode, shadowSessionId,
+                    shadowControl, shadowNoConsentPrompt);
+        }
+        if (shadowMode) {
+            bookmark.getAdvancedSettings().setConsoleMode(false);
+        }
     }
 
     /**
@@ -718,8 +745,11 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     private void snapshotDisconnect(long instance) {
         lastLayoutBeforeStop = RdpDisplayControl.lastSentLayout(instance);
         errorCodesBeforeStop = RdpDisplayControl.errorCodes(instance);
+        shadowErrorBeforeStop = RdpDisplayControl.shadowError(instance);
         disconnectReasonBeforeStop = RdpDisplayControl.disconnectReason(instance, isInNormalProtocol());
     }
+
+    public synchronized String getShadowErrorBeforeStop() { return shadowErrorBeforeStop; }
 
     public synchronized long getLastLayoutBeforeStop() { return lastLayoutBeforeStop; }
     public synchronized long getErrorCodesBeforeStop() { return errorCodesBeforeStop; }
@@ -786,6 +816,10 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     private synchronized int verifyCertificate(String subject, String issuer, String fingerprint,
                                                 boolean hostnameMismatch, boolean changed) {
         Log.d(TAG, "OnVerifiyCertificate called.");
+        if (shadowMode && session != null && !disconnectRequested && !ending) {
+            String pinned = RdpDisplayControl.shadowCertificateFingerprint(session.getInstance());
+            if (pinned != null && pinned.equalsIgnoreCase(fingerprint)) return 2;
+        }
         if (viewable == null || disconnectRequested || ending) return 0;
         certificateAccepted = false;
         int request = ++certificateRequest;

@@ -67,6 +67,11 @@ public class aRDP extends MainConfiguration {
     private MaterialButtonToggleGroup groupRemoteSoundType;
     private CompoundButton checkboxEnableRecording;
     private CompoundButton checkboxConsoleMode;
+    private CompoundButton checkboxShadowMode;
+    private LinearLayout layoutShadowSettings;
+    private EditText shadowSessionId;
+    private CompoundButton checkboxShadowControl;
+    private CompoundButton checkboxShadowNoConsent;
     private CompoundButton checkboxRedirectSdCard;
     private CompoundButton checkboxRemoteFx;
     private CompoundButton checkboxDesktopBackground;
@@ -156,6 +161,13 @@ public class aRDP extends MainConfiguration {
         });
         checkboxEnableRecording = findViewById(R.id.checkboxEnableRecording);
         checkboxConsoleMode = findViewById(R.id.checkboxConsoleMode);
+        checkboxShadowMode = findViewById(R.id.checkboxShadowMode);
+        layoutShadowSettings = findViewById(R.id.layoutShadowSettings);
+        shadowSessionId = findViewById(R.id.shadowSessionId);
+        checkboxShadowControl = findViewById(R.id.checkboxShadowControl);
+        checkboxShadowNoConsent = findViewById(R.id.checkboxShadowNoConsent);
+        checkboxShadowMode.setOnCheckedChangeListener((buttonView, isChecked) ->
+                layoutShadowSettings.setVisibility(isChecked ? View.VISIBLE : View.GONE));
         checkboxRedirectSdCard = findViewById(R.id.checkboxRedirectSdCard);
         checkboxRemoteFx = findViewById(R.id.checkboxRemoteFx);
         checkboxDesktopBackground = findViewById(R.id.checkboxDesktopBackground);
@@ -273,6 +285,14 @@ public class aRDP extends MainConfiguration {
         checkboxEnableRecording.setChecked(selected.getEnableRecording()
                 && (!Utils.isFoldable(this) || hasMicrophonePermission()));
         checkboxConsoleMode.setChecked(selected.getConsoleMode());
+        boolean shadowEnabled = selected.getShadowMode();
+        checkboxShadowMode.setChecked(shadowEnabled);
+        layoutShadowSettings.setVisibility(shadowEnabled ? View.VISIBLE : View.GONE);
+        shadowSessionId.setText(shadowEnabled || selected.getShadowSessionId() > 0
+                ? Long.toString(selected.getShadowSessionId()) : "");
+        shadowSessionId.setError(null);
+        checkboxShadowControl.setChecked(selected.getShadowControl());
+        checkboxShadowNoConsent.setChecked(selected.getShadowNoConsentPrompt());
         checkboxRedirectSdCard.setChecked(selected.getRedirectSdCard());
         if (driveDraft != null) {
             phoneDrive.setChecked(driveDraft.phoneDrive != null ? driveDraft.phoneDrive : PhoneDrive.selectedInEditor(this, selected));
@@ -326,6 +346,20 @@ public class aRDP extends MainConfiguration {
         setRemoteSoundTypeFromView(groupRemoteSoundType);
         selected.setEnableRecording(checkboxEnableRecording.isChecked());
         selected.setConsoleMode(checkboxConsoleMode.isChecked());
+        boolean shadowEnabled = checkboxShadowMode.isChecked();
+        selected.setShadowMode(shadowEnabled);
+        if (shadowEnabled) {
+            try {
+                long id = Long.parseLong(shadowSessionId.getText().toString().trim());
+                if (id >= 0 && id <= 0xFFFFFFFFL) {
+                    selected.setShadowSessionId(id);
+                }
+            } catch (NumberFormatException nfe) {
+                debugLogAndPrintStacktrace(nfe);
+            }
+        }
+        selected.setShadowControl(checkboxShadowControl.isChecked());
+        selected.setShadowNoConsentPrompt(checkboxShadowNoConsent.isChecked());
         selected.setRedirectSdCard(checkboxRedirectSdCard.isChecked());
         selected.setRemoteFx(checkboxRemoteFx.isChecked());
         selected.setDesktopBackground(checkboxDesktopBackground.isChecked());
@@ -414,6 +448,15 @@ public class aRDP extends MainConfiguration {
             default -> 0;
         };
         groupRemoteSoundType.check(id);
+    }
+
+    @Override
+    public void save(int resource) {
+        if (!Utils.isFoldable(this) && checkboxShadowMode != null && checkboxShadowMode.isChecked()
+                && !validateShadowSessionId(shadowSessionId)) {
+            return;
+        }
+        super.save(resource);
     }
 
     public void save(View item) {

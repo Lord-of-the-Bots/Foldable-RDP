@@ -44,9 +44,10 @@ public class UriIntentParser {
 
     private static boolean changesRdpIdentity(Context ctx, Uri uri, ConnectionBean saved) {
         if (uri.getEncodedQuery() == null) return false;
-        // Fingerprints supplied by a link belong to that link's connection.
+        // Fingerprints or shadow session parameters supplied by a link belong to that link's connection.
         if (uri.getQueryParameter(Constants.PARAM_ID_HASH) != null ||
-                uri.getQueryParameter(Constants.PARAM_ID_HASH_ALG) != null) return true;
+                uri.getQueryParameter(Constants.PARAM_ID_HASH_ALG) != null ||
+                uri.getQueryParameter(Constants.PARAM_SHADOW_SESSION_ID) != null) return true;
         ConnectionBean requested = new ConnectionBean(ctx);
         requested.setConnectionType(saved.getConnectionType());
         requested.setUserName(saved.getUserName());
@@ -215,6 +216,7 @@ public class UriIntentParser {
         parseExternalId(connection, dataUri);
         parseRequiresVpn(connection, dataUri);
         parseVpnScheme(connection, dataUri);
+        parseShadowParameters(connection, dataUri);
 
         connection.determineIfReadyForConnection(secType);
 
@@ -332,6 +334,22 @@ public class UriIntentParser {
         String scaleModeParam = dataUri.getQueryParameter(Constants.PARAM_SCALE_MODE);
         if (scaleModeParam != null)
             connection.setScaleMode(ImageView.ScaleType.valueOf(scaleModeParam));
+    }
+
+    private static void parseShadowParameters(Connection connection, Uri dataUri) {
+        String sessionParam = dataUri.getQueryParameter(Constants.PARAM_SHADOW_SESSION_ID);
+        if (sessionParam != null && !sessionParam.trim().isEmpty()) {
+            long id = Long.parseLong(sessionParam.trim());
+            if (id < 0 || id > 0xFFFFFFFFL) {
+                throw new IllegalArgumentException("Invalid shadow session ID: " + sessionParam);
+            }
+            connection.setShadowMode(true);
+            connection.setShadowSessionId(id);
+        }
+        String controlParam = dataUri.getQueryParameter(Constants.PARAM_SHADOW_CONTROL);
+        if (controlParam != null) connection.setShadowControl(Boolean.parseBoolean(controlParam));
+        String noConsentParam = dataUri.getQueryParameter(Constants.PARAM_SHADOW_NO_CONSENT);
+        if (noConsentParam != null) connection.setShadowNoConsentPrompt(Boolean.parseBoolean(noConsentParam));
     }
 
     private static void parseViewOnlyMode(Connection connection, Uri dataUri) {

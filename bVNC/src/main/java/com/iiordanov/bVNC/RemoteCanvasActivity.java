@@ -585,8 +585,12 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     public String describeRdpFailure(int message) {
         String error = getString(message);
         if (remoteConnection.getRfbConn() instanceof com.undatech.opaque.RdpCommunicator transport) {
-            int detail = SessionJournal.serverReason(transport.getErrorCodesBeforeStop());
-            if (detail != 0) error = getString(detail);
+            String shadowError = transport.getShadowErrorBeforeStop();
+            if (shadowError != null && !shadowError.isEmpty()) error = shadowError;
+            else {
+                int detail = SessionJournal.serverReason(transport.getErrorCodesBeforeStop());
+                if (detail != 0) error = getString(detail);
+            }
             long layout = transport.getLastLayoutBeforeStop();
             if (transport.getInitialWidth() <= 0) return error;
             error += "\n\n" + getString(R.string.fold_initial_desktop, transport.getInitialWidth(), transport.getInitialHeight())

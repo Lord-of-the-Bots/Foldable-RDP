@@ -130,6 +130,23 @@
             <com.google.android.material.switchmaterial.SwitchMaterial android:id="@+id/checkboxConsoleMode" android:layout_width="wrap_content" android:layout_height="wrap_content" />
           </LinearLayout>
           <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:padding="4dp">
+            <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/rdp_adv_shadow_mode" android:textAppearance="?android:attr/textAppearanceMedium" android:textAllCaps="false" />
+            <com.google.android.material.switchmaterial.SwitchMaterial android:id="@+id/checkboxShadowMode" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+          </LinearLayout>
+          <LinearLayout android:id="@+id/layoutShadowSettings" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginStart="12dp" android:orientation="vertical" android:visibility="gone">
+            <com.google.android.material.textfield.TextInputLayout style="@style/FoldTextField" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:hint="@string/rdp_shadow_session_id">
+              <com.google.android.material.textfield.TextInputEditText android:id="@+id/shadowSessionId" android:layout_width="match_parent" android:layout_height="wrap_content" android:imeOptions="actionDone" android:inputType="number" android:singleLine="true" />
+            </com.google.android.material.textfield.TextInputLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:gravity="center_vertical" android:orientation="horizontal" android:padding="4dp">
+              <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/rdp_shadow_control" android:textAppearance="?android:attr/textAppearanceMedium" android:textAllCaps="false" />
+              <com.google.android.material.switchmaterial.SwitchMaterial android:id="@+id/checkboxShadowControl" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+            </LinearLayout>
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:padding="4dp">
+              <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/rdp_shadow_no_consent" android:textAppearance="?android:attr/textAppearanceMedium" android:textAllCaps="false" />
+              <com.google.android.material.switchmaterial.SwitchMaterial android:id="@+id/checkboxShadowNoConsent" android:layout_width="wrap_content" android:layout_height="wrap_content" />
+            </LinearLayout>
+          </LinearLayout>
+          <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal" android:padding="4dp">
             <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="@string/rdp_adv_redirect_sdcard" android:textAppearance="?android:attr/textAppearanceMedium" android:textAllCaps="false" />
             <com.google.android.material.switchmaterial.SwitchMaterial android:id="@+id/checkboxRedirectSdCard" android:layout_width="wrap_content" android:layout_height="wrap_content" />
           </LinearLayout>
