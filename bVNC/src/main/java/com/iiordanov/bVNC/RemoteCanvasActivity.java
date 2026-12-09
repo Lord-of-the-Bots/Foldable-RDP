@@ -287,7 +287,7 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
         }
     };
 
-    private boolean isShadowSession() {
+    boolean isShadowSession() {
         return connection != null && connection.getShadowMode();
     }
 
@@ -648,6 +648,12 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
 
     public void desktopNetworkLost() {
         if (isFinishing() || isDestroyed()) return;
+        if (isShadowSession()) {
+            // Do not auto-retry RpcShadow2: an overlapping request while RdpSa.exe stops wedges it.
+            logSessionEvent(R.string.fold_log_disconnected, true, true);
+            remoteConnection.showFatalMessageAndQuit(describeRdpFailure(R.string.error_rdp_connection_failed));
+            return;
+        }
         logSessionEvent(R.string.fold_log_network, true, false);
         if (reconnect.retrying()) {
             reconnectFailed();
@@ -668,6 +674,11 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     }
 
     void restoreAfterTransportLoss() {
+        if (isShadowSession()) {
+            logSessionEvent(R.string.fold_log_disconnected, true, true);
+            remoteConnection.showFatalMessageAndQuit(describeRdpFailure(R.string.error_rdp_connection_failed));
+            return;
+        }
         reconnect.startAttempt();
         handler.sendEmptyMessage(RemoteClientLibConstants.REINIT_SESSION);
     }
@@ -2306,7 +2317,8 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     @Override
     protected void onDestroy() {
         if (accountLockDialog != null) accountLockDialog.dismiss();
-        boolean retained = Utils.isFoldable(this) && !closedForTimeout && DesktopWorkspace.canKeepTransport(this)
+        boolean retained = Utils.isFoldable(this) && !closedForTimeout && !isShadowSession()
+                && DesktopWorkspace.canKeepTransport(this)
                 && RetainedDesktop.detach(this, journal);
         if (!retained) logSessionEvent(isChangingConfigurations() ? R.string.fold_log_recreate : R.string.fold_log_window, false, true);
         DesktopSessions.remove(this);

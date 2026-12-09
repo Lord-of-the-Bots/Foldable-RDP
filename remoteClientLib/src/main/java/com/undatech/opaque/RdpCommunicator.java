@@ -123,7 +123,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     }
     private final String username, password, domain;
     public void setPhoneDriveEnabled(boolean enabled) {
-        bookmark.getAdvancedSettings().setPhoneDrive(enabled);
+        bookmark.getAdvancedSettings().setPhoneDrive(!shadowMode && enabled);
     }
 
     private final Connection connection;
@@ -561,6 +561,25 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
         advancedSettings.setRedirectSound(redirectSound);
         advancedSettings.setRedirectMicrophone(enableRecording);
         advancedSettings.setSecurity(connection.getRdpSecurity());
+        if (shadowMode) applyShadowBookmarkDefaults();
+    }
+
+    private void applyShadowBookmarkDefaults() {
+        BookmarkBase.PerformanceFlags performanceFlags = bookmark.getPerformanceFlags();
+        performanceFlags.setGfx(false);
+        performanceFlags.setH264(false);
+
+        BookmarkBase.DebugSettings debugSettings = bookmark.getDebugSettings();
+        debugSettings.setAsyncUpdate(false);
+        debugSettings.setAsyncInput(false);
+        debugSettings.setAsyncChannel(false);
+
+        BookmarkBase.AdvancedSettings advancedSettings = bookmark.getAdvancedSettings();
+        advancedSettings.setConsoleMode(false);
+        advancedSettings.setRedirectSDCard(false);
+        advancedSettings.setRedirectSound(0);
+        advancedSettings.setRedirectMicrophone(false);
+        advancedSettings.setPhoneDrive(false);
     }
 
     public synchronized void setShadowParameters(
@@ -575,7 +594,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
                     shadowControl, shadowNoConsentPrompt);
         }
         if (shadowMode) {
-            bookmark.getAdvancedSettings().setConsoleMode(false);
+            applyShadowBookmarkDefaults();
         }
     }
 

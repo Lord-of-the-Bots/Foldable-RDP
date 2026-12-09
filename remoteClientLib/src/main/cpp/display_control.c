@@ -212,12 +212,41 @@ static BOOL pre_connect(freerdp* instance) {
     }
     release_state(state);
     if (!original) return FALSE;
-    freerdp_settings_set_bool(instance->settings, FreeRDP_MultiTouchInput,
-                              shadow_mode ? shadow_control : TRUE);
-    if (!freerdp_settings_set_bool(instance->settings, FreeRDP_SupportDisplayControl,
-                                   shadow_mode ? FALSE : TRUE) ||
-        !freerdp_settings_set_bool(instance->settings, FreeRDP_DynamicResolutionUpdate,
-                                   shadow_mode ? FALSE : TRUE)) return FALSE;
+    /* Shadow connections go to RdpSa.exe rather than full TermService: disable DisplayControl,
+     * GFX/AVC444/H.264, UDP multitransport, device/audio/clipboard/touch redirection, and async
+     * update/channel threads so initial rendering and teardown do not wedge RdpSa.exe. */
+    if (shadow_mode) {
+        if (!freerdp_settings_set_bool(instance->settings, FreeRDP_SupportDisplayControl, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_DynamicResolutionUpdate, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_SupportMultitransport, FALSE) ||
+            !freerdp_settings_set_uint32(instance->settings, FreeRDP_MultitransportFlags, 0) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_SupportGraphicsPipeline, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_GfxH264, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_GfxAVC444, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_GfxAVC444v2, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_GfxThinClient, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_GfxSmallCache, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_MultiTouchInput, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_DeviceRedirection, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_RedirectDrives, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_RedirectHomeDrive, FALSE) ||
+            !freerdp_settings_set_string(instance->settings, FreeRDP_DrivesToRedirect, NULL) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_RedirectPrinters, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_RedirectSmartCards, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_RedirectSerialPorts, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_RedirectParallelPorts, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_RedirectClipboard, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_AudioPlayback, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_AudioCapture, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_SupportEchoChannel, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_AsyncUpdate, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_AsyncInput, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_AsyncChannels, FALSE)) return FALSE;
+    } else {
+        freerdp_settings_set_bool(instance->settings, FreeRDP_MultiTouchInput, TRUE);
+        if (!freerdp_settings_set_bool(instance->settings, FreeRDP_SupportDisplayControl, TRUE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_DynamicResolutionUpdate, TRUE)) return FALSE;
+    }
     if (shadow_mode) {
         char* cert_fp = NULL;
         char shadow_err[512] = {0};
@@ -249,10 +278,11 @@ static BOOL pre_connect(freerdp* instance) {
     if (shadow_mode) {
         /* FreeRDP 2.x loads remdesk when RemoteAssistanceMode is set; remdesk aborts on
          * REMDESK_CTL_VERSIONINFO when RemoteAssistancePassStub is NULL, while non-NULL
-         * PassStub makes info.c send AlternateShell="*" which RdpSa.exe drops. */
+         * PassStub makes info.c send AlternateShell="*" which RdpSa.exe drops.
+         * Suppress remdesk before loading addins while still loading encomsp for RdpSa.exe. */
         freerdp_settings_set_bool(instance->settings, FreeRDP_RemoteAssistanceMode, FALSE);
         freerdp_settings_set_bool(instance->settings, FreeRDP_RemdeskVirtualChannel, FALSE);
-        freerdp_settings_set_bool(instance->settings, FreeRDP_EncomspVirtualChannel, FALSE);
+        freerdp_settings_set_bool(instance->settings, FreeRDP_EncomspVirtualChannel, TRUE);
     }
     BOOL ok = original(instance);
     if (ok && shadow_mode) {
@@ -389,9 +419,13 @@ Java_com_undatech_opaque_RdpDisplayControl_disconnectReason(JNIEnv* env, jclass 
     DisplayState* state = acquire_state((freerdp*)(uintptr_t)handle, NULL);
     jint reason = OTHER_FAILURE;
     if (state) {
-        if (state->shadow_mode && state->shadow_error[0] != '\0') {
-            reason = state->shadow_failure_reason == SHADOW_FAILURE_CREDENTIALS
-                ? CREDENTIALS_REQUIRED : OTHER_FAILURE;
+        if (state->shadow_mode) {
+            /* Never report NETWORK_FAILURE for a shadow session so the client does not
+             * auto-retry RpcShadow2 while RdpSa.exe is still tearing down on the server. */
+            if (state->shadow_error[0] != '\0') {
+                reason = state->shadow_failure_reason == SHADOW_FAILURE_CREDENTIALS
+                    ? CREDENTIALS_REQUIRED : OTHER_FAILURE;
+            }
             release_state(state);
             return reason;
         }

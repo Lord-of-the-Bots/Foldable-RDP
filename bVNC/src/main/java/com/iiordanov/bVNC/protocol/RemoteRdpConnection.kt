@@ -125,7 +125,7 @@ class RemoteRdpConnection(
             }
         }
         checkAttempt(transport)
-        if (Utils.isFoldable(context)) transport.setPhoneDriveEnabled(com.iiordanov.bVNC.PhoneDrive.enabled(context, connection))
+        if (Utils.isFoldable(context) && !connection.shadowMode) transport.setPhoneDriveEnabled(com.iiordanov.bVNC.PhoneDrive.enabled(context, connection))
         transport.setConnectionParameters(
             address, rdpPort,
             gateway, getGatewayAddress(), gatewayPort,
