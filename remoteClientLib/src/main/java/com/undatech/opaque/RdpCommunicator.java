@@ -566,7 +566,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
 
     private void applyShadowBookmarkDefaults() {
         BookmarkBase.PerformanceFlags performanceFlags = bookmark.getPerformanceFlags();
-        performanceFlags.setGfx(false);
+        performanceFlags.setGfx(true);
         performanceFlags.setH264(false);
 
         BookmarkBase.DebugSettings debugSettings = bookmark.getDebugSettings();

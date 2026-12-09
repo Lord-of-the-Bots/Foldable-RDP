@@ -216,6 +216,7 @@ static void session_activated(void* context, ActivatedEventArgs* e) {
      * event or RefreshRect/SuppressOutput arrives once activation finishes. */
     if (rdp->update->SuppressOutput) rdp->update->SuppressOutput(rdp, 1, &rect);
     if (rdp->update->RefreshRect) rdp->update->RefreshRect(rdp, 1, &rect);
+    if (rdp->input) freerdp_input_send_synchronize_event(rdp->input, 0);
 }
 
 static BOOL pre_connect(freerdp* instance) {
@@ -234,15 +235,16 @@ static BOOL pre_connect(freerdp* instance) {
     }
     release_state(state);
     if (!original) return FALSE;
-    /* Shadow connections go to RdpSa.exe rather than full TermService: disable DisplayControl,
-     * GFX/AVC444/H.264, UDP multitransport, device/audio/clipboard/touch redirection, and async
-     * update/channel threads so initial rendering and teardown do not wedge RdpSa.exe. */
+    /* Shadow connections go to RdpSa.exe rather than full TermService: keep EGFX (/gfx)
+     * enabled WITHOUT H.264/AVC444 so RdpSa.exe pushes the initial frame immediately without
+     * waiting for input or hitting AVC stalls, while disabling DisplayControl, UDP
+     * multitransport, device/audio/clipboard/touch redirection, and async threads. */
     if (shadow_mode) {
         if (!freerdp_settings_set_bool(instance->settings, FreeRDP_SupportDisplayControl, FALSE) ||
             !freerdp_settings_set_bool(instance->settings, FreeRDP_DynamicResolutionUpdate, FALSE) ||
             !freerdp_settings_set_bool(instance->settings, FreeRDP_SupportMultitransport, FALSE) ||
             !freerdp_settings_set_uint32(instance->settings, FreeRDP_MultitransportFlags, 0) ||
-            !freerdp_settings_set_bool(instance->settings, FreeRDP_SupportGraphicsPipeline, FALSE) ||
+            !freerdp_settings_set_bool(instance->settings, FreeRDP_SupportGraphicsPipeline, TRUE) ||
             !freerdp_settings_set_bool(instance->settings, FreeRDP_GfxH264, FALSE) ||
             !freerdp_settings_set_bool(instance->settings, FreeRDP_GfxAVC444, FALSE) ||
             !freerdp_settings_set_bool(instance->settings, FreeRDP_GfxAVC444v2, FALSE) ||
