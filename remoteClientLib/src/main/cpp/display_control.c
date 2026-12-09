@@ -6,14 +6,18 @@
 #include <pthread.h>
 #include <freerdp/freerdp.h>
 #include <freerdp/error.h>
+#include <freerdp/log.h>
 #include <freerdp/settings.h>
 #include <freerdp/event.h>
 #include <freerdp/client/disp.h>
+#include <freerdp/client/encomsp.h>
 #include <freerdp/client/rdpei.h>
 #include <freerdp/gdi/gdi.h>
 #include <freerdp/update.h>
 #include "clipboard_channel.h"
 #include "remote_shadow.h"
+
+#define TAG "fold.shadow"
 
 void rdp_cursor_register(rdpContext* context);
 
@@ -23,6 +27,7 @@ typedef struct DisplayState {
     pPostConnect post_connect;
     pDesktopResize desktop_resize;
     _Atomic(DispClientContext*) display;
+    EncomspClientContext* encomsp;
     RdpeiClientContext* touch;
     pthread_mutex_t lock;
     unsigned users;
@@ -156,12 +161,59 @@ static UINT display_caps(DispClientContext* display, UINT32 monitors, UINT32 a, 
     return original ? original(display, monitors, a, b) : 0;
 }
 
+static UINT encomsp_participant_created(EncomspClientContext* context,
+                                        const ENCOMSP_PARTICIPANT_CREATED_PDU* pdu) {
+    if (!context || !pdu) return ERROR_INVALID_PARAMETER;
+    freerdp* instance = (freerdp*)context->custom;
+    DisplayState* state = acquire_state(instance, NULL);
+    BOOL control = state && state->shadow_control;
+    release_state(state);
+    WLog_Print(WLog_Get(TAG), WLOG_INFO, "encomsp ParticipantCreated id=%u flags=0x%04X control=%d",
+               pdu->ParticipantId, pdu->Flags, control);
+    if (control && (pdu->Flags & ENCOMSP_MAY_VIEW) && !(pdu->Flags & ENCOMSP_MAY_INTERACT) &&
+        context->ChangeParticipantControlLevel) {
+        ENCOMSP_CHANGE_PARTICIPANT_CONTROL_LEVEL_PDU req = {0};
+        req.ParticipantId = 0;
+        req.Flags = ENCOMSP_REQUEST_VIEW | ENCOMSP_REQUEST_INTERACT;
+        context->ChangeParticipantControlLevel(context, &req);
+    }
+    return CHANNEL_RC_OK;
+}
+
+static UINT encomsp_stream_paused(EncomspClientContext* context,
+                                  const ENCOMSP_GRAPHICS_STREAM_PAUSED_PDU* pdu) {
+    (void)context; (void)pdu;
+    WLog_Print(WLog_Get(TAG), WLOG_INFO, "encomsp GraphicsStreamPaused");
+    return CHANNEL_RC_OK;
+}
+
+static UINT encomsp_stream_resumed(EncomspClientContext* context,
+                                   const ENCOMSP_GRAPHICS_STREAM_RESUMED_PDU* pdu) {
+    (void)context; (void)pdu;
+    WLog_Print(WLog_Get(TAG), WLOG_INFO, "encomsp GraphicsStreamResumed");
+    return CHANNEL_RC_OK;
+}
+
 static void channel_connected(void* context, ChannelConnectedEventArgs* event) {
     if (!context || !event || !event->name || !event->pInterface) return;
     if (strcmp(event->name, RDPEI_DVC_CHANNEL_NAME) == 0) {
         DisplayState* state = acquire_state(((rdpContext*)context)->instance, NULL);
         if (state) state->touch = event->pInterface;
         release_state(state);
+        return;
+    }
+    if (strcmp(event->name, ENCOMSP_SVC_CHANNEL_NAME) == 0) {
+        DisplayState* state = acquire_state(((rdpContext*)context)->instance, NULL);
+        if (state) {
+            EncomspClientContext* encomsp = (EncomspClientContext*)event->pInterface;
+            state->encomsp = encomsp;
+            encomsp->custom = state->instance;
+            encomsp->ParticipantCreated = encomsp_participant_created;
+            encomsp->GraphicsStreamPaused = encomsp_stream_paused;
+            encomsp->GraphicsStreamResumed = encomsp_stream_resumed;
+        }
+        release_state(state);
+        WLog_Print(WLog_Get(TAG), WLOG_INFO, "encomsp channel connected");
         return;
     }
     if (strcmp(event->name, DISP_DVC_CHANNEL_NAME) != 0) return;
@@ -185,6 +237,20 @@ static void channel_disconnected(void* context, ChannelDisconnectedEventArgs* ev
         release_state(state);
         return;
     }
+    if (strcmp(event->name, ENCOMSP_SVC_CHANNEL_NAME) == 0) {
+        DisplayState* state = acquire_state(((rdpContext*)context)->instance, NULL);
+        if (state && (!event->pInterface || state->encomsp == event->pInterface)) {
+            if (state->encomsp) {
+                state->encomsp->custom = NULL;
+                state->encomsp->ParticipantCreated = NULL;
+                state->encomsp->GraphicsStreamPaused = NULL;
+                state->encomsp->GraphicsStreamResumed = NULL;
+            }
+            state->encomsp = NULL;
+        }
+        release_state(state);
+        return;
+    }
     if (strcmp(event->name, DISP_DVC_CHANNEL_NAME) != 0) return;
     DisplayState* state = acquire_state(((rdpContext*)context)->instance, NULL);
     if (state && (!event->pInterface || state->display == event->pInterface)) {
@@ -196,27 +262,71 @@ static void channel_disconnected(void* context, ChannelDisconnectedEventArgs* ev
     release_state(state);
 }
 
+static void strip_channel_list(ADDIN_ARGV** array, UINT32* count,
+                               const char* const* blocked, size_t nblocked) {
+    if (!array || !count) return;
+    UINT32 out = 0;
+    for (UINT32 i = 0; i < *count; i++) {
+        ADDIN_ARGV* item = array[i];
+        BOOL drop = FALSE;
+        if (item && item->argc > 0 && item->argv && item->argv[0]) {
+            for (size_t b = 0; b < nblocked; b++) {
+                if (strcmp(item->argv[0], blocked[b]) == 0) {
+                    drop = TRUE;
+                    break;
+                }
+            }
+        }
+        if (drop) {
+            for (int j = 0; j < item->argc; j++) free(item->argv[j]);
+            free(item->argv);
+            free(item);
+        } else {
+            array[out++] = item;
+        }
+    }
+    *count = out;
+}
+
 static void session_activated(void* context, ActivatedEventArgs* e) {
-    (void)e;
     rdpContext* rdp = (rdpContext*)context;
     if (!rdp || !rdp->instance || !rdp->settings || !rdp->update) return;
     DisplayState* state = acquire_state(rdp->instance, NULL);
     BOOL shadow = state && state->shadow_mode;
+    BOOL control = state && state->shadow_control;
+    EncomspClientContext* encomsp = state ? state->encomsp : NULL;
+    if (encomsp) {
+        encomsp->ParticipantCreated = encomsp_participant_created;
+        encomsp->GraphicsStreamPaused = encomsp_stream_paused;
+        encomsp->GraphicsStreamResumed = encomsp_stream_resumed;
+    }
     release_state(state);
     if (!shadow) return;
     UINT32 w = rdp->settings->DesktopWidth;
     UINT32 h = rdp->settings->DesktopHeight;
+    WLog_Print(WLog_Get(TAG), WLOG_INFO,
+               "session_activated first=%d size=%ux%u gfx=%d rr=%d so=%d resize=%d fp_out=%d ctrl=%d",
+               e ? e->firstActivation : -1, w, h,
+               rdp->settings->SupportGraphicsPipeline, rdp->settings->RefreshRect,
+               rdp->settings->SuppressOutput, rdp->settings->DesktopResize,
+               rdp->settings->FastPathOutput, control);
     if (w == 0 || h == 0) return;
     RECTANGLE_16 rect = {
         0, 0,
         (UINT16)(w > UINT16_MAX ? UINT16_MAX : w),
         (UINT16)(h > UINT16_MAX ? UINT16_MAX : h)
     };
-    /* RdpSa.exe on an idle shadowed session may send no initial frame until an input
-     * event or RefreshRect/SuppressOutput arrives once activation finishes. */
     if (rdp->update->SuppressOutput) rdp->update->SuppressOutput(rdp, 1, &rect);
     if (rdp->update->RefreshRect) rdp->update->RefreshRect(rdp, 1, &rect);
-    if (rdp->input) freerdp_input_send_synchronize_event(rdp->input, 0);
+    if (rdp->input) {
+        freerdp_input_send_synchronize_event(rdp->input, 0);
+        /* Wake RdpSa.exe's screen capture loop on activation so an idle shadowed session
+         * streams its initial frame immediately without waiting for a manual user tap. */
+        if (control) {
+            freerdp_input_send_mouse_event(rdp->input, PTR_FLAGS_MOVE,
+                                           (UINT16)(rect.right / 2), (UINT16)(rect.bottom / 2));
+        }
+    }
 }
 
 static BOOL pre_connect(freerdp* instance) {
@@ -266,6 +376,13 @@ static BOOL pre_connect(freerdp* instance) {
             !freerdp_settings_set_bool(instance->settings, FreeRDP_AsyncUpdate, FALSE) ||
             !freerdp_settings_set_bool(instance->settings, FreeRDP_AsyncInput, FALSE) ||
             !freerdp_settings_set_bool(instance->settings, FreeRDP_AsyncChannels, FALSE)) return FALSE;
+        static const char* const blocked_channels[] = { "cliprdr", "rdpsnd", "audin", "rdpdr", "rdpei" };
+        strip_channel_list(instance->settings->StaticChannelArray,
+                           &instance->settings->StaticChannelCount,
+                           blocked_channels, sizeof(blocked_channels) / sizeof(blocked_channels[0]));
+        strip_channel_list(instance->settings->DynamicChannelArray,
+                           &instance->settings->DynamicChannelCount,
+                           blocked_channels, sizeof(blocked_channels) / sizeof(blocked_channels[0]));
     } else {
         freerdp_settings_set_bool(instance->settings, FreeRDP_MultiTouchInput, TRUE);
         if (!freerdp_settings_set_bool(instance->settings, FreeRDP_SupportDisplayControl, TRUE) ||

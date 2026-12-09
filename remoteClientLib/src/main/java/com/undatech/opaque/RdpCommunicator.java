@@ -577,7 +577,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
         BookmarkBase.AdvancedSettings advancedSettings = bookmark.getAdvancedSettings();
         advancedSettings.setConsoleMode(false);
         advancedSettings.setRedirectSDCard(false);
-        advancedSettings.setRedirectSound(0);
+        advancedSettings.setRedirectSound(2);
         advancedSettings.setRedirectMicrophone(false);
         advancedSettings.setPhoneDrive(false);
     }
@@ -901,6 +901,8 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
                     && x <= bitmap.getWidth() - width && y <= bitmap.getHeight() - height) {
                 if (LibFreeRDP.updateGraphics(session.getInstance(), bitmap, x, y, width, height)) {
                     if (!receivedFirstGraphicsFrame) {
+                        Log.i(TAG, "OnGraphicsUpdate first frame: rect=" + x + "," + y + " " + width + "x" + height
+                                + " bitmap=" + bitmap.getWidth() + "x" + bitmap.getHeight());
                         receivedFirstGraphicsFrame = true;
                         handler.sendEmptyMessage(RemoteClientLibConstants.GRAPHICS_FIRST_FRAME_RECEIVED);
                     }
@@ -909,6 +911,9 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
                         viewable.framebufferUpdated(bitmap.getWidth(), bitmap.getHeight());
                     }
                 }
+            } else if (!receivedFirstGraphicsFrame) {
+                Log.w(TAG, "OnGraphicsUpdate dropped rect=" + x + "," + y + " " + width + "x" + height
+                        + " bitmap=" + (bitmap == null ? "null" : (bitmap.getWidth() + "x" + bitmap.getHeight())));
             }
         }
     }
