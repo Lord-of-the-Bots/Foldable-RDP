@@ -45,6 +45,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     private long handledDisconnect = -1;
     private final BookmarkBase bookmark;
     private final Context context;
+    private final Object shadowWakeToken = new Object();
     private volatile boolean isInNormalProtocol = false;
     // This variable indicates whether or not the user has accepted an untrusted
     // security certificate. Used to control progress while the dialog asking the user
@@ -86,8 +87,12 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
             if (detachedFrame == null) return false;
         }
         handler.removeCallbacksAndMessages(session);
+        handler.removeCallbacksAndMessages(shadowWakeToken);
         viewable = target;
         handler = nextHandler;
+        if (target != null && shadowMode && !receivedFirstGraphicsFrame) {
+            scheduleShadowInitialFrameWake(session.getInstance());
+        }
         return true;
     }
 
@@ -656,10 +661,37 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
         if (networkRecoveryEnabled) {
             handler.sendEmptyMessage(RemoteClientLibConstants.RDP_CONNECTED);
         }
+        if (shadowMode && !receivedFirstGraphicsFrame) {
+            scheduleShadowInitialFrameWake(instance);
+        }
+    }
+
+    private void scheduleShadowInitialFrameWake(final long instance) {
+        handler.removeCallbacksAndMessages(shadowWakeToken);
+        final int[] delaysMs = new int[]{120, 400, 1000, 2000};
+        final long baseTime = SystemClock.uptimeMillis();
+        for (int i = 0; i < delaysMs.length; i++) {
+            final int attempt = i + 1;
+            handler.postAtTime(() -> {
+                synchronized (RdpCommunicator.this) {
+                    if (!shadowMode || !shadowControl || receivedFirstGraphicsFrame
+                            || !isInNormalProtocol() || !isActiveSession(instance)) {
+                        return;
+                    }
+                    int w = Math.max(2, framebufferWidth());
+                    int h = Math.max(2, framebufferHeight());
+                    int x = (w / 2) + (attempt % 2);
+                    int y = (h / 2) + ((attempt / 2) % 2);
+                    Log.i(TAG, "Shadow post-connect wake #" + attempt + " pointerMove=" + x + "," + y);
+                    sendRemoteMouseEventOnNewThread(x, y, 0x0800);
+                }
+            }, shadowWakeToken, baseTime + delaysMs[i]);
+        }
     }
 
     @Override
     public synchronized void OnConnectionFailure(long instance) {
+        handler.removeCallbacksAndMessages(shadowWakeToken);
         if (networkRecoveryEnabled) {
             // Android FreeRDP delivers failure instead of OnDisconnected on an error exit.
             finishNativeSession(instance);
@@ -672,6 +704,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
 
     @Override
     public synchronized void OnDisconnecting(long instance) {
+        handler.removeCallbacksAndMessages(shadowWakeToken);
         if (networkRecoveryEnabled) {
             if (session != null && session.getInstance() == instance && !ending && handledDisconnect != instance) {
                 ending = true;
@@ -717,6 +750,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     }
 
     private void finishNativeSession(long instance) {
+        handler.removeCallbacksAndMessages(shadowWakeToken);
         GlobalApp.forgetSession(instance);
         if (networkRecoveryEnabled) {
             finishRecoverableTransport(instance);
@@ -904,6 +938,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
                         Log.i(TAG, "OnGraphicsUpdate first frame: rect=" + x + "," + y + " " + width + "x" + height
                                 + " bitmap=" + bitmap.getWidth() + "x" + bitmap.getHeight());
                         receivedFirstGraphicsFrame = true;
+                        handler.removeCallbacksAndMessages(shadowWakeToken);
                         handler.sendEmptyMessage(RemoteClientLibConstants.GRAPHICS_FIRST_FRAME_RECEIVED);
                     }
                     if (viewable != null) {

@@ -320,8 +320,8 @@ static void session_activated(void* context, ActivatedEventArgs* e) {
     if (rdp->update->RefreshRect) rdp->update->RefreshRect(rdp, 1, &rect);
     if (rdp->input) {
         freerdp_input_send_synchronize_event(rdp->input, 0);
-        /* Wake RdpSa.exe's screen capture loop on activation so an idle shadowed session
-         * streams its initial frame immediately without waiting for a manual user tap. */
+        /* Fires on initial activation (before freerdp_channels_post_connect) and on reactivation;
+         * RdpCommunicator schedules post-connect pointer wakes until the first frame arrives. */
         if (control) {
             freerdp_input_send_mouse_event(rdp->input, PTR_FLAGS_MOVE,
                                            (UINT16)(rect.right / 2), (UINT16)(rect.bottom / 2));
