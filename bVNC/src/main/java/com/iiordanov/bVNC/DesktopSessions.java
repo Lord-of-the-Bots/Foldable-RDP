@@ -121,6 +121,11 @@ public final class DesktopSessions {
 
     public static boolean isOpen(String id) { return find(id) != null || RetainedDesktop.find(-1, id) != null; }
 
+    public static boolean isReconnecting(String id) {
+        RemoteCanvasActivity session = find(id);
+        return session != null && session.isReconnecting();
+    }
+
     static void retainedFailure(int task, String id, String reason) {
         DesktopWorkspace.forgetTask(task);
         if (id != null && !id.isEmpty() && !"0".equals(id)) failures.put(id, reason);

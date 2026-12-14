@@ -1,7 +1,10 @@
 package com.iiordanov.bVNC;
 
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 import com.undatech.remoteClientUi.R;
 import java.text.SimpleDateFormat;
 import java.util.Date;
@@ -10,6 +13,7 @@ import java.util.Locale;
 /** A shared history for all desktop tasks. Writers run on the main thread. */
 public final class SessionJournal {
     private static final String HISTORY = "history";
+    private static final String CLEARED_AT = "cleared_at";
     private static final String ACTIVE = "active.";
     private static final int MAX_CHARS = 64 * 1024;
     private final Context context;
@@ -41,7 +45,47 @@ public final class SessionJournal {
     }
 
     public static String read(Context context) {
-        return preferences(context).getString(HISTORY, "");
+        SharedPreferences prefs = preferences(context);
+        String history = prefs.getString(HISTORY, "");
+        String header = (history.isEmpty() ? "" : history + "\n") + context.getString(R.string.fold_android_exits) + "\n";
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R)
+            return header + context.getString(R.string.fold_exits_old_android);
+        StringBuilder exits = new StringBuilder();
+        try {
+            ActivityManager manager = context.getSystemService(ActivityManager.class);
+            if (manager == null) return header + context.getString(R.string.fold_exits_unavailable);
+            var records = manager.getHistoricalProcessExitReasons(context.getPackageName(), 0, 32);
+            long clearedAt = prefs.getLong(CLEARED_AT, 0);
+            boolean beforeClear = false;
+            var time = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.ROOT);
+            String[] reasons = context.getResources().getStringArray(R.array.fold_android_exit_reasons);
+            // Android returns the most recent record first.
+            for (int i = records.size() - 1; i >= 0; i--) {
+                var exit = records.get(i);
+                if (!context.getApplicationInfo().processName.equals(exit.getProcessName())) continue;
+                if (exit.getTimestamp() <= clearedAt) {
+                    beforeClear = true;
+                    continue;
+                }
+                int reason = exit.getReason();
+                String label = reason >= 0 && reason < reasons.length ? reasons[reason]
+                        : context.getString(R.string.fold_exit_reason_code, reason);
+                exits.append(time.format(new Date(exit.getTimestamp()))).append("  ").append(label);
+                if (reason == ApplicationExitInfo.REASON_SIGNALED || reason == ApplicationExitInfo.REASON_EXIT_SELF)
+                    exits.append(" (").append(exit.getStatus()).append(')');
+                exits.append('\n');
+            }
+            if (exits.length() == 0) return header + context.getString(beforeClear
+                    ? R.string.fold_exits_after_clear : R.string.fold_exits_empty);
+        } catch (RuntimeException unavailable) {
+            return header + context.getString(R.string.fold_exits_unavailable)
+                    + " (" + unavailable.getClass().getSimpleName() + ")";
+        }
+        return header + exits;
+    }
+
+    public static void clear(Context context) {
+        preferences(context).edit().remove(HISTORY).putLong(CLEARED_AT, System.currentTimeMillis()).apply();
     }
 
     static void processStarted(Context context) {

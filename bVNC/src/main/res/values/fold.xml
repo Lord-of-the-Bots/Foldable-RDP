@@ -16,6 +16,7 @@
   <string name="fold_reconnecting">Reconnecting… Attempt %1$d of %2$d.</string>
   <string name="fold_reconnect_failed">Couldn’t connect. Check that your phone can reach the PC over Wi-Fi or VPN.</string>
   <string name="fold_session_open">Session open</string>
+  <string name="fold_session_reconnecting">Reconnecting…</string>
   <string name="fold_close_session">Close session</string>
   <string name="fold_close_named_session">Close session with %1$s</string>
   <string name="fold_phone_drive">Share phone storage with this PC</string>
@@ -98,7 +99,8 @@
   <string name="fold_log_connected">Connected</string>
   <string name="fold_log_timeout">Disconnected by the background timer</string>
   <string name="fold_log_manual">Disconnected by the user</string>
-  <string name="fold_log_cancel">Connection attempt cancelled by the user</string>
+  <string name="fold_log_cancel">Connection attempt cancelled</string>
+  <string name="fold_log_cancel_retry">Reconnection stopped with the Cancel button</string>
   <string name="fold_log_display">Disconnected after a remote display driver error</string>
   <string name="fold_log_failure">Connection closed after a client error</string>
   <string name="fold_log_network">Lost connection to the computer</string>
@@ -126,4 +128,32 @@
   <string name="fold_try_once">Try once</string>
   <string name="fold_log_detached">Session window released. Connection kept open</string>
   <string name="fold_log_attached">Session window restored on the existing connection</string>
+  <string name="fold_android_exits">Android process exit history</string>
+  <string name="fold_exits_old_android">This history requires Android 11 or later.</string>
+  <string name="fold_exits_unavailable">Could not read the Android process exit history.</string>
+  <string name="fold_exits_empty">Android returned no exit records for Foldable RDP.</string>
+  <string name="fold_exits_after_clear">No new exit records since the journal was cleared.</string>
+  <string name="fold_exit_reason_code">Android reason %1$d</string>
+  <string name="fold_clear_journal">Clear</string>
+  <string name="fold_confirm_clear_journal">Clear the connection journal?</string>
+  <!-- In ApplicationExitInfo reason-code order, starting at REASON_UNKNOWN (0). -->
+  <string-array name="fold_android_exit_reasons">
+    <item>Unknown reason</item>
+    <item>App exited</item>
+    <item>Process terminated by signal</item>
+    <item>Low memory</item>
+    <item>Unhandled exception in the app</item>
+    <item>Native crash</item>
+    <item>App stopped responding</item>
+    <item>App could not start</item>
+    <item>App permissions changed</item>
+    <item>Excessive resource use</item>
+    <item>Exit requested by user or system</item>
+    <item>User profile stopped</item>
+    <item>A required process exited</item>
+    <item>Other system reason</item>
+    <item>System app freezer</item>
+    <item>Package state changed</item>
+    <item>App updated</item>
+  </string-array>
 </resources>

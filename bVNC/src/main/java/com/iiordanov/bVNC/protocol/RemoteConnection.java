@@ -113,7 +113,7 @@ abstract public class RemoteConnection implements PointerInputHandler, KeyInputH
         this.clipboard = (ClipboardManager) context.getSystemService(Context.CLIPBOARD_SERVICE);
         this.pd = new ProgressDialog(context) {
             @Override public void cancel() {
-                if (!isShowing()) return;
+                if (pd != this || !isShowing()) return;
                 super.cancel();
                 if (context instanceof com.iiordanov.bVNC.RemoteCanvasActivity desktop) desktop.logSessionEvent(R.string.fold_log_cancel, false, true);
                 // Stop this attempt before a queued retry gets another turn on the UI thread.

@@ -145,7 +145,8 @@ public class LabeledImageApapter extends BaseAdapter {
             boolean showStatus = failure != null || DesktopSessions.isOpen(id);
             gridView.findViewById(R.id.foldSessionStatus).setVisibility(showStatus ? View.VISIBLE : View.GONE);
             TextView badge = gridView.findViewById(R.id.foldSessionBadge);
-            badge.setText(failure != null ? R.string.fold_session_disconnected : R.string.fold_session_open);
+            badge.setText(failure != null ? R.string.fold_session_disconnected
+                    : DesktopSessions.isReconnecting(id) ? R.string.fold_session_reconnecting : R.string.fold_session_open);
             badge.setBackgroundResource(failure != null ? R.drawable.fold_session_error_badge : R.drawable.fold_session_badge);
             badge.setMinHeight(failure == null ? 0 : Math.round(48 * context.getResources().getDisplayMetrics().density));
             badge.setGravity(android.view.Gravity.CENTER);

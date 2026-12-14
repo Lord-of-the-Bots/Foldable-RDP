@@ -15,6 +15,7 @@
   <string name="fold_reconnecting">Повторное подключение… Попытка %1$d из %2$d.</string>
   <string name="fold_reconnect_failed">Не удалось подключиться. Проверьте, доступен ли компьютер с телефона по сети или через VPN.</string>
   <string name="fold_session_open">Сеанс открыт</string>
+  <string name="fold_session_reconnecting">Переподключение…</string>
   <string name="fold_close_session">Закрыть сеанс</string>
   <string name="fold_close_named_session">Закрыть сеанс с %1$s</string>
   <string name="fold_phone_drive">Подключить память телефона к этому ПК</string>
@@ -89,7 +90,8 @@
   <string name="fold_log_connected">Соединение установлено</string>
   <string name="fold_log_timeout">Отключено по таймеру после сворачивания</string>
   <string name="fold_log_manual">Пользователь отключил сеанс</string>
-  <string name="fold_log_cancel">Пользователь отменил подключение</string>
+  <string name="fold_log_cancel">Попытка подключения отменена</string>
+  <string name="fold_log_cancel_retry">Переподключение остановлено кнопкой «Отмена»</string>
   <string name="fold_log_display">Соединение закрыто после ошибки видеодрайвера удалённого ПК</string>
   <string name="fold_log_failure">Соединение закрыто после ошибки клиента</string>
   <string name="fold_log_network">Потеряна связь с ПК</string>
@@ -117,4 +119,32 @@
   <string name="fold_try_once">Повторить один раз</string>
   <string name="fold_log_detached">Окно сеанса закрыто. Соединение сохранено</string>
   <string name="fold_log_attached">Окно сеанса восстановлено. Используется прежнее соединение</string>
+  <string name="fold_android_exits">Завершения приложения по данным Android</string>
+  <string name="fold_exits_old_android">Эта история доступна начиная с Android 11.</string>
+  <string name="fold_exits_unavailable">Не удалось прочитать системную историю завершений.</string>
+  <string name="fold_exits_empty">Android не вернул записей о завершении Foldable RDP.</string>
+  <string name="fold_exits_after_clear">После очистки журнала новых записей о завершении нет.</string>
+  <string name="fold_exit_reason_code">Код причины Android %1$d</string>
+  <string name="fold_clear_journal">Очистить</string>
+  <string name="fold_confirm_clear_journal">Очистить журнал подключений?</string>
+  <!-- In ApplicationExitInfo reason-code order, starting at REASON_UNKNOWN (0). -->
+  <string-array name="fold_android_exit_reasons">
+    <item>Причина неизвестна</item>
+    <item>Приложение завершило работу</item>
+    <item>Процесс завершён сигналом</item>
+    <item>Нехватка памяти</item>
+    <item>Необработанное исключение в приложении</item>
+    <item>Сбой нативного кода</item>
+    <item>Приложение перестало отвечать</item>
+    <item>Ошибка запуска приложения</item>
+    <item>Изменились разрешения приложения</item>
+    <item>Превышен расход ресурсов</item>
+    <item>Завершение по запросу пользователя или системы</item>
+    <item>Профиль пользователя остановлен</item>
+    <item>Завершился зависимый процесс</item>
+    <item>Другая системная причина</item>
+    <item>Завершение при заморозке приложения</item>
+    <item>Изменилось состояние пакета</item>
+    <item>Приложение обновлено</item>
+  </string-array>
 </resources>

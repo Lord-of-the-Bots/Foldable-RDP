@@ -30,6 +30,7 @@ import android.animation.ObjectAnimator;
 import android.annotation.SuppressLint;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.app.ProgressDialog;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -543,8 +544,11 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
 
     @Override public Object onRetainCustomNonConfigurationInstance() {
         if (remoteConnection == null || !remoteConnection.maintainConnection) return null;
-        return reconnect.waiting || reconnect.retrying()
-                ? new RetrySession(connection, reconnect) : null;
+        return isReconnecting() ? new RetrySession(connection, reconnect) : null;
+    }
+
+    boolean isReconnecting() {
+        return reconnect.waiting || reconnect.retrying();
     }
 
     public void desktopDisplayDriverFailed() {
@@ -609,7 +613,9 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
         }
         logSessionEvent(R.string.fold_log_connected, false, false);
         handler.removeCallbacks(reconnectCheck);
+        boolean recovered = isReconnecting();
         reconnect.connected(SystemClock.elapsedRealtime());
+        if (recovered) DesktopSessions.changes.notifyChanged();
         if (hasWindowFocus()) requestTransferNotifications();
     }
 
@@ -645,26 +651,43 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
         }
         if (BackgroundDisconnect.isBackground()) {
             reconnect.deferNetworkLoss();
+            DesktopSessions.changes.notifyChanged();
             return;
         }
         if (!reconnect.lost(SystemClock.elapsedRealtime())) {
             reconnectFailed();
             return;
         }
-        updateReconnectMessage();
-        remoteConnection.pd.show();
+        showReconnectProgress();
         handler.removeCallbacks(reconnectCheck);
         checkReconnect();
     }
 
     void restoreAfterTransportLoss() {
         reconnect.startAttempt();
+        showReconnectProgress();
         handler.sendEmptyMessage(RemoteClientLibConstants.REINIT_SESSION);
     }
 
-    private void updateReconnectMessage() {
-        remoteConnection.pd.setMessage(getString(R.string.fold_reconnecting,
+    private void showReconnectProgress() {
+        // The initial login dialog treats cancel() as a request to disconnect.
+        // A returning desktop can receive outside touches while its task moves to the front.
+        remoteConnection.pd.dismiss();
+        ProgressDialog progress = new ProgressDialog(this);
+        progress.setIndeterminate(true);
+        progress.setMessage(getString(R.string.fold_reconnecting,
                 reconnect.attemptNumber(), reconnect.maxAttempts()));
+        progress.setCanceledOnTouchOutside(false);
+        progress.setCancelable(false);
+        progress.setButton(Dialog.BUTTON_NEGATIVE, getText(android.R.string.cancel), (dialog, which) -> {
+            if (isFinishing() || isDestroyed() || !isReconnecting() || !remoteConnection.maintainConnection
+                    || remoteConnection.pd != dialog || !progress.isShowing()) return;
+            logSessionEvent(R.string.fold_log_cancel_retry, false, true);
+            remoteConnection.disconnectAndFinish();
+        });
+        remoteConnection.pd = progress;
+        progress.show();
+        DesktopSessions.changes.notifyChanged();
     }
 
     private void checkReconnect() {
@@ -674,10 +697,7 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
             return;
         }
         long now = SystemClock.elapsedRealtime();
-        if (reconnect.resumeDeferred(now)) {
-            updateReconnectMessage();
-            remoteConnection.pd.show();
-        }
+        if (reconnect.resumeDeferred(now)) showReconnectProgress();
         if (reconnect.expired(now)) {
             reconnectFailed();
             return;
@@ -872,13 +892,14 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
                         canvas.setParameters(rdp.getRfbConn(), connection, handler, rdp.getPointer(), setModes);
                         retained.held.getTransport().redrawWindow();
                     } else {
+                        remoteConnection.pd.dismiss();
                         retained.awaitDisconnect(this);
                     }
                 }
                 return;
             }
-            if (retry != null && remoteConnection instanceof RemoteRdpConnection && (reconnect.waiting || reconnect.retrying())) {
-                updateReconnectMessage();
+            if (remoteConnection instanceof RemoteRdpConnection && isReconnecting()) {
+                showReconnectProgress();
                 if (reconnect.waiting) {
                     checkReconnect();
                     return;

@@ -846,7 +846,12 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
             dialog.setMessage(R.string.fold_log_empty);
         } else {
             dialog.setMessage(history.trim()).setNeutralButton(android.R.string.copy,
-                    (ignored, which) -> setClipboard(this, history));
+                    (ignored, which) -> setClipboard(this, history))
+                    .setNegativeButton(R.string.fold_clear_journal, (ignored, which) ->
+                            new AlertDialog.Builder(this).setMessage(R.string.fold_confirm_clear_journal)
+                                    .setNegativeButton(android.R.string.cancel, null)
+                                    .setPositiveButton(R.string.fold_clear_journal, (confirm, button) ->
+                                            com.iiordanov.bVNC.SessionJournal.clear(this)).show());
         }
         AlertDialog shown = dialog.show();
         android.widget.TextView message = shown.findViewById(android.R.id.message);
