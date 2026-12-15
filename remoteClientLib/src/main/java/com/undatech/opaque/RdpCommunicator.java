@@ -45,6 +45,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     private long handledDisconnect = -1;
     private final BookmarkBase bookmark;
     private final Context context;
+    private final Object shadowWakeToken = new Object();
     private volatile boolean isInNormalProtocol = false;
     // This variable indicates whether or not the user has accepted an untrusted
     // security certificate. Used to control progress while the dialog asking the user
@@ -60,9 +61,12 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     private boolean ending;
     private int disconnectReasonBeforeStop;
     private long lastLayoutBeforeStop, errorCodesBeforeStop, layoutRequest;
+    private String shadowErrorBeforeStop;
     private int initialWidth, initialHeight;
     private int desktopModifiers;
     private int certificateRequest;
+    private boolean shadowMode, shadowControl, shadowNoConsentPrompt;
+    private long shadowSessionId;
 
     public void enableNetworkRecovery() {
         networkRecoveryEnabled = true;
@@ -83,8 +87,12 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
             if (detachedFrame == null) return false;
         }
         handler.removeCallbacksAndMessages(session);
+        handler.removeCallbacksAndMessages(shadowWakeToken);
         viewable = target;
         handler = nextHandler;
+        if (target != null && shadowMode && !receivedFirstGraphicsFrame) {
+            scheduleShadowInitialFrameWake(session.getInstance());
+        }
         return true;
     }
 
@@ -120,7 +128,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     }
     private final String username, password, domain;
     public void setPhoneDriveEnabled(boolean enabled) {
-        bookmark.getAdvancedSettings().setPhoneDrive(enabled);
+        bookmark.getAdvancedSettings().setPhoneDrive(!shadowMode && enabled);
     }
 
     private final Connection connection;
@@ -203,7 +211,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
 
     @Override
     public synchronized void writePointerEvent(int x, int y, int metaState, int pointerMask, boolean rel) {
-        if (!isActiveSession(session.getInstance())) return;
+        if ((shadowMode && !shadowControl) || !isActiveSession(session.getInstance())) return;
         this.metaState = metaState;
         boolean down = (pointerMask & RemotePointer.POINTER_DOWN_MASK) != 0;
         boolean wheel = (pointerMask & 0x0600) != 0;
@@ -322,6 +330,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     // KeyboardMapper.KeyProcessingListener implementation
     @Override
     public synchronized void processVirtualKey(int virtualKeyCode, boolean down) {
+        if (shadowMode && !shadowControl) return;
         GeneralUtils.debugLog(this.debugLogging, TAG, "processVirtualKey: " +
                 "Processing VK key: " + virtualKeyCode + ". Is it down: " + down);
 
@@ -357,6 +366,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
 
     @Override
     public synchronized void processUnicodeKey(int unicodeKey, boolean down, boolean suppressMetaState) {
+        if (shadowMode && !shadowControl) return;
         GeneralUtils.debugLog(this.debugLogging, TAG, "processUnicodeKey: " +
                 "Processing unicode key: " + unicodeKey + ", down: " + down +
                 ", metaState: " + metaState + ", suppressMetaState: " + suppressMetaState);
@@ -450,6 +460,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     }
 
     public synchronized boolean sendTouchContact(int action, int id, int x, int y) {
+        if (shadowMode && !shadowControl) return false;
         return session != null && isActiveSession(session.getInstance())
                 && RdpDisplayControl.touch(session.getInstance(), action, id, x, y);
     }
@@ -466,10 +477,15 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
         disconnectReasonBeforeStop = 0;
         lastLayoutBeforeStop = 0;
         errorCodesBeforeStop = 0;
+        shadowErrorBeforeStop = null;
         receivedFirstGraphicsFrame = false;
         if (!RdpDisplayControl.attach(session.getInstance())) {
             GlobalApp.freeSession(session.getInstance());
             throw new IllegalStateException("Unable to initialize RDP Display Control");
+        }
+        if (shadowMode) {
+            RdpDisplayControl.configureShadow(session.getInstance(), true, shadowSessionId,
+                    shadowControl, shadowNoConsentPrompt);
         }
         session.setUIEventListener(this);
         updateCursor(session, null, 0, 0, 0, 0, false);
@@ -546,10 +562,45 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
 
         BookmarkBase.AdvancedSettings advancedSettings = bookmark.getAdvancedSettings();
         advancedSettings.setRedirectSDCard(redirectSdCard);
-        advancedSettings.setConsoleMode(consoleMode);
+        advancedSettings.setConsoleMode(consoleMode && !shadowMode);
         advancedSettings.setRedirectSound(redirectSound);
         advancedSettings.setRedirectMicrophone(enableRecording);
         advancedSettings.setSecurity(connection.getRdpSecurity());
+        if (shadowMode) applyShadowBookmarkDefaults();
+    }
+
+    private void applyShadowBookmarkDefaults() {
+        BookmarkBase.PerformanceFlags performanceFlags = bookmark.getPerformanceFlags();
+        performanceFlags.setGfx(true);
+        performanceFlags.setH264(false);
+
+        BookmarkBase.DebugSettings debugSettings = bookmark.getDebugSettings();
+        debugSettings.setAsyncUpdate(false);
+        debugSettings.setAsyncInput(false);
+        debugSettings.setAsyncChannel(false);
+
+        BookmarkBase.AdvancedSettings advancedSettings = bookmark.getAdvancedSettings();
+        advancedSettings.setConsoleMode(false);
+        advancedSettings.setRedirectSDCard(false);
+        advancedSettings.setRedirectSound(2);
+        advancedSettings.setRedirectMicrophone(false);
+        advancedSettings.setPhoneDrive(false);
+    }
+
+    public synchronized void setShadowParameters(
+            boolean shadowMode, long shadowSessionId, boolean shadowControl, boolean shadowNoConsentPrompt
+    ) {
+        this.shadowMode = shadowMode;
+        this.shadowSessionId = shadowSessionId;
+        this.shadowControl = shadowControl;
+        this.shadowNoConsentPrompt = shadowNoConsentPrompt;
+        if (session != null) {
+            RdpDisplayControl.configureShadow(session.getInstance(), shadowMode, shadowSessionId,
+                    shadowControl, shadowNoConsentPrompt);
+        }
+        if (shadowMode) {
+            applyShadowBookmarkDefaults();
+        }
     }
 
     /**
@@ -610,10 +661,37 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
         if (networkRecoveryEnabled) {
             handler.sendEmptyMessage(RemoteClientLibConstants.RDP_CONNECTED);
         }
+        if (shadowMode && !receivedFirstGraphicsFrame) {
+            scheduleShadowInitialFrameWake(instance);
+        }
+    }
+
+    private void scheduleShadowInitialFrameWake(final long instance) {
+        handler.removeCallbacksAndMessages(shadowWakeToken);
+        final int[] delaysMs = new int[]{120, 400, 1000, 2000};
+        final long baseTime = SystemClock.uptimeMillis();
+        for (int i = 0; i < delaysMs.length; i++) {
+            final int attempt = i + 1;
+            handler.postAtTime(() -> {
+                synchronized (RdpCommunicator.this) {
+                    if (!shadowMode || !shadowControl || receivedFirstGraphicsFrame
+                            || !isInNormalProtocol() || !isActiveSession(instance)) {
+                        return;
+                    }
+                    int w = Math.max(2, framebufferWidth());
+                    int h = Math.max(2, framebufferHeight());
+                    int x = (w / 2) + (attempt % 2);
+                    int y = (h / 2) + ((attempt / 2) % 2);
+                    Log.i(TAG, "Shadow post-connect wake #" + attempt + " pointerMove=" + x + "," + y);
+                    sendRemoteMouseEventOnNewThread(x, y, 0x0800);
+                }
+            }, shadowWakeToken, baseTime + delaysMs[i]);
+        }
     }
 
     @Override
     public synchronized void OnConnectionFailure(long instance) {
+        handler.removeCallbacksAndMessages(shadowWakeToken);
         if (networkRecoveryEnabled) {
             // Android FreeRDP delivers failure instead of OnDisconnected on an error exit.
             finishNativeSession(instance);
@@ -626,6 +704,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
 
     @Override
     public synchronized void OnDisconnecting(long instance) {
+        handler.removeCallbacksAndMessages(shadowWakeToken);
         if (networkRecoveryEnabled) {
             if (session != null && session.getInstance() == instance && !ending && handledDisconnect != instance) {
                 ending = true;
@@ -671,6 +750,7 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     }
 
     private void finishNativeSession(long instance) {
+        handler.removeCallbacksAndMessages(shadowWakeToken);
         GlobalApp.forgetSession(instance);
         if (networkRecoveryEnabled) {
             finishRecoverableTransport(instance);
@@ -718,8 +798,11 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     private void snapshotDisconnect(long instance) {
         lastLayoutBeforeStop = RdpDisplayControl.lastSentLayout(instance);
         errorCodesBeforeStop = RdpDisplayControl.errorCodes(instance);
+        shadowErrorBeforeStop = RdpDisplayControl.shadowError(instance);
         disconnectReasonBeforeStop = RdpDisplayControl.disconnectReason(instance, isInNormalProtocol());
     }
+
+    public synchronized String getShadowErrorBeforeStop() { return shadowErrorBeforeStop; }
 
     public synchronized long getLastLayoutBeforeStop() { return lastLayoutBeforeStop; }
     public synchronized long getErrorCodesBeforeStop() { return errorCodesBeforeStop; }
@@ -786,6 +869,10 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
     private synchronized int verifyCertificate(String subject, String issuer, String fingerprint,
                                                 boolean hostnameMismatch, boolean changed) {
         Log.d(TAG, "OnVerifiyCertificate called.");
+        if (shadowMode && session != null && !disconnectRequested && !ending) {
+            String pinned = RdpDisplayControl.shadowCertificateFingerprint(session.getInstance());
+            if (pinned != null && pinned.equalsIgnoreCase(fingerprint)) return 1;
+        }
         if (viewable == null || disconnectRequested || ending) return 0;
         certificateAccepted = false;
         int request = ++certificateRequest;
@@ -848,7 +935,10 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
                     && x <= bitmap.getWidth() - width && y <= bitmap.getHeight() - height) {
                 if (LibFreeRDP.updateGraphics(session.getInstance(), bitmap, x, y, width, height)) {
                     if (!receivedFirstGraphicsFrame) {
+                        Log.i(TAG, "OnGraphicsUpdate first frame: rect=" + x + "," + y + " " + width + "x" + height
+                                + " bitmap=" + bitmap.getWidth() + "x" + bitmap.getHeight());
                         receivedFirstGraphicsFrame = true;
+                        handler.removeCallbacksAndMessages(shadowWakeToken);
                         handler.sendEmptyMessage(RemoteClientLibConstants.GRAPHICS_FIRST_FRAME_RECEIVED);
                     }
                     if (viewable != null) {
@@ -856,6 +946,9 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
                         viewable.framebufferUpdated(bitmap.getWidth(), bitmap.getHeight());
                     }
                 }
+            } else if (!receivedFirstGraphicsFrame) {
+                Log.w(TAG, "OnGraphicsUpdate dropped rect=" + x + "," + y + " " + width + "x" + height
+                        + " bitmap=" + (bitmap == null ? "null" : (bitmap.getWidth() + "x" + bitmap.getHeight())));
             }
         }
     }

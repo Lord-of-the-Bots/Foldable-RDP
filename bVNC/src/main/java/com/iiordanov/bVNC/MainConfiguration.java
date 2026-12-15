@@ -658,8 +658,35 @@ public abstract class MainConfiguration extends AppCompatActivity {
         if (selectedConnType == Constants.CONN_TYPE_SSH && !validatePort(sshPort)) return false;
         CompoundButton gateway = findViewById(R.id.rdpGatewayEnabled);
         if (gateway != null && gateway.isChecked() && !validatePort(findViewById(R.id.rdpGatewayPort))) return false;
+        CompoundButton shadow = findViewById(R.id.checkboxShadowMode);
+        if (shadow != null && shadow.isChecked() && !validateShadowSessionId(findViewById(R.id.shadowSessionId))) return false;
         ipText.setText(address);
         return true;
+    }
+
+    protected boolean validateShadowSessionId(EditText field) {
+        if (field == null) return true;
+        String raw = field.getText().toString().trim();
+        boolean allDigits = !raw.isEmpty();
+        for (int i = 0; i < raw.length(); i++) {
+            if (!Character.isDigit(raw.charAt(i))) {
+                allDigits = false;
+                break;
+            }
+        }
+        try {
+            if (allDigits) {
+                long id = Long.parseLong(raw);
+                if (id >= 0 && id <= 0xFFFFFFFFL) {
+                    field.setText(String.format(Locale.ROOT, "%d", id));
+                    return true;
+                }
+            }
+        } catch (NumberFormatException ignored) { }
+        if (toggleAdvancedSettings != null) toggleAdvancedSettings.setChecked(true);
+        field.setError(getString(R.string.rdp_shadow_session_id_invalid));
+        field.requestFocus();
+        return false;
     }
 
     private boolean validatePort(EditText field) {

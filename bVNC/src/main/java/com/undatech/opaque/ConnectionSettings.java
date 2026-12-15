@@ -1170,6 +1170,46 @@ public class ConnectionSettings extends AbstractConnectionBean implements Serial
     }
 
     @Override
+    public boolean getShadowMode() {
+        return false;
+    }
+
+    @Override
+    public void setShadowMode(boolean shadowMode) {
+
+    }
+
+    @Override
+    public long getShadowSessionId() {
+        return 0;
+    }
+
+    @Override
+    public void setShadowSessionId(long shadowSessionId) {
+
+    }
+
+    @Override
+    public boolean getShadowControl() {
+        return false;
+    }
+
+    @Override
+    public void setShadowControl(boolean shadowControl) {
+
+    }
+
+    @Override
+    public boolean getShadowNoConsentPrompt() {
+        return false;
+    }
+
+    @Override
+    public void setShadowNoConsentPrompt(boolean shadowNoConsentPrompt) {
+
+    }
+
+    @Override
     public boolean getEnableSound() {
         return false;
     }

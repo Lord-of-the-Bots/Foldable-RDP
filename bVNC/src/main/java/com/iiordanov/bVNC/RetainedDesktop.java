@@ -32,7 +32,7 @@ final class RetainedDesktop {
     }
 
     static boolean detach(RemoteCanvasActivity window, SessionJournal journal) {
-        if (journal == null || !(window.getRemoteConnection() instanceof RemoteRdpConnection rdp)) return false;
+        if (journal == null || window.isShadowSession() || !(window.getRemoteConnection() instanceof RemoteRdpConnection rdp)) return false;
         RetainedDesktop item = new RetainedDesktop(window, journal);
         if (byTask.containsKey(item.task)) return false;
         Handler events = new Handler(Looper.getMainLooper(), message -> {
@@ -54,7 +54,7 @@ final class RetainedDesktop {
             case RemoteClientLibConstants.RDP_DISPLAY_DRIVER_FAILURE:
             case RemoteClientLibConstants.RDP_UNABLE_TO_CONNECT:
                 long codes = held.getTransport().getErrorCodesBeforeStop();
-                boolean network = event == RemoteClientLibConstants.RDP_NETWORK_LOST;
+                boolean network = event == RemoteClientLibConstants.RDP_NETWORK_LOST && !profile.getShadowMode();
                 int reason = network ? R.string.fold_log_network :
                         event == RemoteClientLibConstants.RDP_DISPLAY_DRIVER_FAILURE ? R.string.fold_log_display :
                         R.string.fold_log_disconnected;

@@ -270,6 +270,22 @@ public interface Connection {
 
     void setConsoleMode(boolean consoleMode);
 
+    boolean getShadowMode();
+
+    void setShadowMode(boolean shadowMode);
+
+    long getShadowSessionId();
+
+    void setShadowSessionId(long shadowSessionId);
+
+    boolean getShadowControl();
+
+    void setShadowControl(boolean shadowControl);
+
+    boolean getShadowNoConsentPrompt();
+
+    void setShadowNoConsentPrompt(boolean shadowNoConsentPrompt);
+
     boolean getEnableSound();
 
     void setEnableSound(boolean enableSound);

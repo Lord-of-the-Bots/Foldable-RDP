@@ -211,7 +211,8 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     private float gestureSpan, gestureFocusX, gestureFocusY;
     private float gestureStartX0, gestureStartY0, gestureStartX1, gestureStartY1;
     private final Runnable desktopResize = () -> {
-        if (!recordedDesktopSession || desktopStopped || remoteConnection == null || isFinishing() || canvas == null) return;
+        if (!recordedDesktopSession || desktopStopped || remoteConnection == null || isFinishing() || canvas == null
+                || isShadowSession()) return;
         // Use the window target; the child canvas may still have pre-rotation bounds.
         int width = lastDesktopWidth, height = lastDesktopHeight;
         if (!RdpViewport.validSize(width, height)) return;
@@ -287,8 +288,12 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
         }
     };
 
+    boolean isShadowSession() {
+        return connection != null && connection.getShadowMode();
+    }
+
     private void scheduleDesktopResize() {
-        if (handler == null || desktopDock == null || desktopStopped) return;
+        if (handler == null || desktopDock == null || desktopStopped || isShadowSession()) return;
         desktopResizeGeneration++;
         handler.removeCallbacks(desktopResize);
         handler.removeCallbacks(desktopResizeRetry);
@@ -303,15 +308,17 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     }
 
     public void onDesktopFrame(int width, int height) {
+        boolean shadow = isShadowSession();
         if (!recordedDesktopSession) {
             recordedDesktopSession = true;
             rememberDesktopOptions();
-            scheduleDesktopResize();
+            if (!shadow) scheduleDesktopResize();
         }
-        if (resizeCover != null && width == requestedDesktopWidth && height == requestedDesktopHeight) {
+        if (resizeCover != null && (shadow || (width == requestedDesktopWidth && height == requestedDesktopHeight))) {
             resizeCover.setVisibility(View.GONE);
             handler.removeCallbacks(desktopResizeTimeout);
         }
+        if (canvas != null) canvas.invalidate();
     }
 
     /**
@@ -589,8 +596,12 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     public String describeRdpFailure(int message) {
         String error = getString(message);
         if (remoteConnection.getRfbConn() instanceof com.undatech.opaque.RdpCommunicator transport) {
-            int detail = SessionJournal.serverReason(transport.getErrorCodesBeforeStop());
-            if (detail != 0) error = getString(detail);
+            String shadowError = transport.getShadowErrorBeforeStop();
+            if (shadowError != null && !shadowError.isEmpty()) error = shadowError;
+            else {
+                int detail = SessionJournal.serverReason(transport.getErrorCodesBeforeStop());
+                if (detail != 0) error = getString(detail);
+            }
             long layout = transport.getLastLayoutBeforeStop();
             if (transport.getInitialWidth() <= 0) return error;
             error += "\n\n" + getString(R.string.fold_initial_desktop, transport.getInitialWidth(), transport.getInitialHeight())
@@ -644,6 +655,12 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
 
     public void desktopNetworkLost() {
         if (isFinishing() || isDestroyed()) return;
+        if (isShadowSession()) {
+            // Do not auto-retry RpcShadow2: an overlapping request while RdpSa.exe stops wedges it.
+            logSessionEvent(R.string.fold_log_disconnected, true, true);
+            remoteConnection.showFatalMessageAndQuit(describeRdpFailure(R.string.error_rdp_connection_failed));
+            return;
+        }
         logSessionEvent(R.string.fold_log_network, true, false);
         if (reconnect.retrying()) {
             reconnectFailed();
@@ -664,6 +681,11 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     }
 
     void restoreAfterTransportLoss() {
+        if (isShadowSession()) {
+            logSessionEvent(R.string.fold_log_disconnected, true, true);
+            remoteConnection.showFatalMessageAndQuit(describeRdpFailure(R.string.error_rdp_connection_failed));
+            return;
+        }
         reconnect.startAttempt();
         showReconnectProgress();
         handler.sendEmptyMessage(RemoteClientLibConstants.REINIT_SESSION);
@@ -1423,10 +1445,14 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
             lastDesktopWidth = width; lastDesktopHeight = height;
             lastDesktopRotation = rotation;
             if (RdpViewport.validSize(width, height)) {
-                requestedDesktopWidth = width & ~1;
-                requestedDesktopHeight = height;
-                resizeCover.setVisibility(View.VISIBLE);
-                scheduleDesktopResize();
+                if (isShadowSession()) {
+                    if (resizeCover != null) resizeCover.setVisibility(View.GONE);
+                } else {
+                    requestedDesktopWidth = width & ~1;
+                    requestedDesktopHeight = height;
+                    resizeCover.setVisibility(View.VISIBLE);
+                    scheduleDesktopResize();
+                }
             }
         }
     }
@@ -2313,7 +2339,8 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     @Override
     protected void onDestroy() {
         if (accountLockDialog != null) accountLockDialog.dismiss();
-        boolean retained = Utils.isFoldable(this) && !closedForTimeout && DesktopWorkspace.canKeepTransport(this)
+        boolean retained = Utils.isFoldable(this) && !closedForTimeout && !isShadowSession()
+                && DesktopWorkspace.canKeepTransport(this)
                 && RetainedDesktop.detach(this, journal);
         if (!retained) logSessionEvent(isChangingConfigurations() ? R.string.fold_log_recreate : R.string.fold_log_window, false, true);
         DesktopSessions.remove(this);

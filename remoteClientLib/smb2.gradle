@@ -1,0 +1,43 @@
+// Fetch and extract libsmb2 for the Android native RPC shadow client.
+def smb2Version = '7.0.0'
+def smb2Sha256 = '494c238c7b067781d5ceaa89bb588add88d3e6ad3733fb1f65d296ac23fc5590'
+def smb2Work = layout.buildDirectory.dir('smb2')
+def smb2Source = smb2Work.map { it.dir("libsmb2-libsmb2-${smb2Version}") }
+def sdk = androidComponents.sdkComponents.sdkDirectory
+def cmakeDir = sdk.map { it.dir('cmake/3.22.1/bin') }
+def executable = System.getProperty('os.name').startsWith('Windows') ? '.exe' : ''
+
+def prepareSmb2 = tasks.register('prepareLibSmb2') {
+    inputs.property('archive', smb2Sha256)
+    outputs.dir(smb2Source)
+    doLast {
+        def cache = new File(gradle.gradleUserHomeDir, "caches/foldable-rdp/libsmb2-${smb2Sha256}.tar.gz")
+        cache.parentFile.mkdirs()
+        def checksum = { File f ->
+            def digest = java.security.MessageDigest.getInstance('SHA-256')
+            f.withInputStream { input -> new java.security.DigestInputStream(input, digest).transferTo(OutputStream.nullOutputStream()) }
+            digest.digest().encodeHex().toString()
+        }
+        if (!cache.isFile() || checksum(cache) != smb2Sha256) {
+            def tmp = File.createTempFile('libsmb2-', '.part', cache.parentFile)
+            try {
+                def connection = new URI("https://codeload.github.com/sahlberg/libsmb2/tar.gz/refs/tags/libsmb2-${smb2Version}").toURL().openConnection()
+                connection.connectTimeout = 30000
+                connection.readTimeout = 60000
+                connection.inputStream.withCloseable { input -> tmp.withOutputStream { input.transferTo(it) } }
+                if (checksum(tmp) != smb2Sha256) throw new GradleException('libsmb2 source checksum mismatch')
+                java.nio.file.Files.move(tmp.toPath(), cache.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            } finally { tmp.delete() }
+        }
+        def dir = smb2Work.get().asFile
+        dir.mkdirs()
+        providers.exec {
+            workingDir dir
+            commandLine cmakeDir.get().file("cmake${executable}").asFile, '-E', 'tar', 'xzf', cache
+        }.result.get()
+    }
+}
+
+tasks.matching { it.name.startsWith('configureCMake') || it.name == 'preBuild' }.configureEach {
+    dependsOn prepareSmb2
+}

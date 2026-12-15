@@ -592,6 +592,11 @@ If you are looking for a quick performance boost, try setting the Color mode to 
 
     <string name="rdp_address_caption_hint">RDP Server</string>
     <string name="rdp_adv_console_mode">Console Mode</string>
+    <string name="rdp_adv_shadow_mode">Shadow session (/shadow)</string>
+    <string name="rdp_shadow_session_id">Session ID</string>
+    <string name="rdp_shadow_control">Allow control (/control)</string>
+    <string name="rdp_shadow_no_consent">Skip user consent prompt (/noConsentPrompt)</string>
+    <string name="rdp_shadow_session_id_invalid">Enter a valid session ID (0 or greater)</string>
     <string name="rdp_adv_desktop_background">Show desktop background</string>
     <string name="rdp_adv_desktop_composition">Enable Desktop Composition</string>
     <string name="rdp_adv_font_smoothing">Perform font smoothing</string>

@@ -125,7 +125,7 @@ class RemoteRdpConnection(
             }
         }
         checkAttempt(transport)
-        if (Utils.isFoldable(context)) transport.setPhoneDriveEnabled(com.iiordanov.bVNC.PhoneDrive.enabled(context, connection))
+        if (Utils.isFoldable(context) && !connection.shadowMode) transport.setPhoneDriveEnabled(com.iiordanov.bVNC.PhoneDrive.enabled(context, connection))
         transport.setConnectionParameters(
             address, rdpPort,
             gateway, getGatewayAddress(), gatewayPort,
@@ -138,6 +138,10 @@ class RemoteRdpConnection(
             connection.remoteSoundType, connection.enableRecording,
             connection.remoteFx, connection.enableGfx, connection.enableGfxH264,
             connection.rdpColor, connection.desktopScalePercentage, App.debugLog
+        )
+        transport.setShadowParameters(
+            connection.shadowMode, connection.shadowSessionId,
+            connection.shadowControl, connection.shadowNoConsentPrompt
         )
         val document = connection.connectionConfigFile?.let(Uri::parse)
         if (Utils.isFoldable(context) && document != null && RdpConfigFile.accepts(document)) {

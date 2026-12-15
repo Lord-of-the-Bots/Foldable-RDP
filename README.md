@@ -36,6 +36,12 @@ The clipboard works across computers. A file copied on one PC can be pasted on a
 
 Text can also be copied between PCs and between a PC and the phone.
 
+## Session shadowing (`/shadow`)
+
+Foldable RDP supports shadowing an active Windows session without logging the local user out, matching `mstsc /shadow`. Under **Advanced** in a connection's settings, enable **Shadow session (`/shadow`)** and set the target **Session ID** (from `qwinsta` or `query user`). Optional switches enable interactive input (**Allow control (`/control`)**) or bypass the Windows confirmation dialog (**Skip user consent prompt (`/noConsentPrompt`)**).
+
+Shadowing connects over SMB (`\pipe\SessEnvPublicRpc`, TCP 445) using `libsmb2` and WinPR NTLM sealing to request a single-use session invitation, then joins the `RdpSa.exe` listener over NLA with the sealed listener certificate pinned automatically. The target Windows host must permit remote control via the Remote Desktop Services shadow policy and allow inbound traffic on TCP port 445 and `RdpSa.exe`.
+
 ## About the project
 
 I spend a good part of every working day managing computers over RDP. If something in the client slows that work down, I run into it myself. I'll keep fixing those problems and making the controls easier to use.

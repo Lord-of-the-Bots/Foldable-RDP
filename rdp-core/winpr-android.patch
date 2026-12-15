@@ -63,3 +63,310 @@
  
  	FindClose(pFileSearch);
  	return INVALID_HANDLE_VALUE;
+--- a/winpr/libwinpr/sspi/NTLM/ntlm.c
++++ b/winpr/libwinpr/sspi/NTLM/ntlm.c
+@@ -990,181 +990,163 @@
+ 	return SEC_E_OK;
+ }
+ 
+-static SECURITY_STATUS SEC_ENTRY ntlm_EncryptMessage(PCtxtHandle phContext, ULONG fQOP,
+-                                                     PSecBufferDesc pMessage, ULONG MessageSeqNo)
++#define NTLM_READONLY_FLAGS ((ULONG)SECBUFFER_READONLY | (ULONG)SECBUFFER_READONLY_WITH_CHECKSUM)
++
++static BOOL ntlm_is_data_buffer(const SecBuffer* buffer)
++{
++	return (buffer->BufferType & ~NTLM_READONLY_FLAGS) == SECBUFFER_DATA;
++}
++
++static BOOL ntlm_is_sealed_buffer(const SecBuffer* buffer)
++{
++	return ntlm_is_data_buffer(buffer) && ((buffer->BufferType & NTLM_READONLY_FLAGS) == 0);
++}
++
++static PSecBuffer ntlm_find_buffers(PSecBufferDesc pMessage, size_t* dataCount)
+ {
+ 	ULONG index;
+-	int length;
+-	void* data;
+-	UINT32 SeqNo;
+-	UINT32 value;
+-	BYTE digest[WINPR_MD5_DIGEST_LENGTH] = { 0 };
+-	BYTE checksum[8] = { 0 };
+-	BYTE* signature;
+-	ULONG version = 1;
+-	WINPR_HMAC_CTX* hmac;
+-	NTLM_CONTEXT* context;
+-	PSecBuffer data_buffer = NULL;
+ 	PSecBuffer signature_buffer = NULL;
+-	SeqNo = MessageSeqNo;
+-	context = (NTLM_CONTEXT*)sspi_SecureHandleGetLowerPointer(phContext);
++
++	*dataCount = 0;
++	if (!pMessage || !pMessage->pBuffers)
++		return NULL;
+ 
+ 	for (index = 0; index < pMessage->cBuffers; index++)
+ 	{
+ 		SecBuffer* cur = &pMessage->pBuffers[index];
+ 
+-		if (cur->BufferType & SECBUFFER_DATA)
+-			data_buffer = cur;
+-		else if (cur->BufferType & SECBUFFER_TOKEN)
++		if (ntlm_is_data_buffer(cur))
++			(*dataCount)++;
++		else if ((cur->BufferType & ~SECBUFFER_READONLY) == SECBUFFER_TOKEN)
+ 			signature_buffer = cur;
+ 	}
++	return signature_buffer;
++}
+ 
+-	if (!data_buffer)
+-		return SEC_E_INVALID_TOKEN;
++static BOOL ntlm_compute_digest(const BYTE* key, UINT32 SeqNo, PSecBufferDesc pMessage,
++                                BYTE digest[WINPR_MD5_DIGEST_LENGTH])
++{
++	BOOL success = FALSE;
++	UINT32 value = 0;
++	ULONG index;
++	WINPR_HMAC_CTX* hmac = winpr_HMAC_New();
+ 
+-	if (!signature_buffer)
+-		return SEC_E_INVALID_TOKEN;
++	if (!hmac)
++		goto fail;
++	if (!winpr_HMAC_Init(hmac, WINPR_MD_MD5, key, WINPR_MD5_DIGEST_LENGTH))
++		goto fail;
++
++	Data_Write_UINT32(&value, SeqNo);
++	if (!winpr_HMAC_Update(hmac, (void*)&value, 4))
++		goto fail;
+ 
+-	/* Copy original data buffer */
+-	length = data_buffer->cbBuffer;
+-	data = malloc(length);
++	for (index = 0; index < pMessage->cBuffers; index++)
++	{
++		const SecBuffer* cur = &pMessage->pBuffers[index];
++		if (!ntlm_is_data_buffer(cur) || (cur->cbBuffer == 0))
++			continue;
++		if (!winpr_HMAC_Update(hmac, cur->pvBuffer, cur->cbBuffer))
++			goto fail;
++	}
+ 
+-	if (!data)
+-		return SEC_E_INSUFFICIENT_MEMORY;
++	success = winpr_HMAC_Final(hmac, digest, WINPR_MD5_DIGEST_LENGTH);
++fail:
++	winpr_HMAC_Free(hmac);
++	return success;
++}
+ 
+-	CopyMemory(data, data_buffer->pvBuffer, length);
+-	/* Compute the HMAC-MD5 hash of ConcatenationOf(seq_num,data) using the client signing key */
+-	hmac = winpr_HMAC_New();
+-
+-	if (hmac &&
+-	    winpr_HMAC_Init(hmac, WINPR_MD_MD5, context->SendSigningKey, WINPR_MD5_DIGEST_LENGTH))
+-	{
+-		Data_Write_UINT32(&value, SeqNo);
+-		winpr_HMAC_Update(hmac, (void*)&value, 4);
+-		winpr_HMAC_Update(hmac, (void*)data, length);
+-		winpr_HMAC_Final(hmac, digest, WINPR_MD5_DIGEST_LENGTH);
+-		winpr_HMAC_Free(hmac);
+-	}
+-	else
++static BOOL ntlm_rc4_buffers(WINPR_RC4_CTX* rc4, PSecBufferDesc pMessage)
++{
++	ULONG index;
++	for (index = 0; index < pMessage->cBuffers; index++)
+ 	{
+-		winpr_HMAC_Free(hmac);
+-		free(data);
+-		return SEC_E_INSUFFICIENT_MEMORY;
++		SecBuffer* cur = &pMessage->pBuffers[index];
++		if (!ntlm_is_sealed_buffer(cur) || (cur->cbBuffer == 0))
++			continue;
++		if (!winpr_RC4_Update(rc4, cur->cbBuffer, (const BYTE*)cur->pvBuffer,
++		                      (BYTE*)cur->pvBuffer))
++			return FALSE;
+ 	}
++	return TRUE;
++}
+ 
+-	/* Encrypt message using with RC4, result overwrites original buffer */
+-	if ((data_buffer->BufferType & SECBUFFER_READONLY) == 0)
++static SECURITY_STATUS SEC_ENTRY ntlm_EncryptMessage(PCtxtHandle phContext, ULONG fQOP,
++                                                     PSecBufferDesc pMessage, ULONG MessageSeqNo)
++{
++	UINT32 SeqNo;
++	BYTE digest[WINPR_MD5_DIGEST_LENGTH] = { 0 };
++	BYTE checksum[8] = { 0 };
++	BYTE* signature;
++	ULONG version = 1;
++	NTLM_CONTEXT* context;
++	size_t dataCount = 0;
++	PSecBuffer signature_buffer;
++	SeqNo = MessageSeqNo;
++	context = (NTLM_CONTEXT*)sspi_SecureHandleGetLowerPointer(phContext);
++	if (!context)
++		return SEC_E_INVALID_HANDLE;
++
++	signature_buffer = ntlm_find_buffers(pMessage, &dataCount);
++	if ((dataCount == 0) || !signature_buffer)
++		return SEC_E_INVALID_TOKEN;
++	if (signature_buffer->cbBuffer < 16)
++		return SEC_E_INSUFFICIENT_MEMORY;
++
++	if (!ntlm_compute_digest(context->SendSigningKey, SeqNo, pMessage, digest))
++		return SEC_E_INSUFFICIENT_MEMORY;
++
++	if (context->confidentiality)
+ 	{
+-		if (context->confidentiality)
+-			winpr_RC4_Update(context->SendRc4Seal, length, (BYTE*)data,
+-			                 (BYTE*)data_buffer->pvBuffer);
+-		else
+-			CopyMemory(data_buffer->pvBuffer, data, length);
+-	}
+-
+-#ifdef WITH_DEBUG_NTLM
+-	WLog_DBG(TAG, "Data Buffer (length = %d)", length);
+-	winpr_HexDump(TAG, WLOG_DEBUG, data, length);
+-	WLog_DBG(TAG, "Encrypted Data Buffer (length = %" PRIu32 ")", data_buffer->cbBuffer);
+-	winpr_HexDump(TAG, WLOG_DEBUG, data_buffer->pvBuffer, data_buffer->cbBuffer);
+-#endif
+-	free(data);
+-	/* RC4-encrypt first 8 bytes of digest */
+-	winpr_RC4_Update(context->SendRc4Seal, 8, digest, checksum);
++		if (!ntlm_rc4_buffers(context->SendRc4Seal, pMessage))
++			return SEC_E_INSUFFICIENT_MEMORY;
++	}
++
++	if (!winpr_RC4_Update(context->SendRc4Seal, 8, digest, checksum))
++		return SEC_E_INSUFFICIENT_MEMORY;
+ 	if ((signature_buffer->BufferType & SECBUFFER_READONLY) == 0)
+ 	{
+ 		signature = (BYTE*)signature_buffer->pvBuffer;
+-		/* Concatenate version, ciphertext and sequence number to build signature */
+ 		Data_Write_UINT32(signature, version);
+ 		CopyMemory(&signature[4], (void*)checksum, 8);
+ 		Data_Write_UINT32(&signature[12], SeqNo);
+ 	}
+ 	context->SendSeqNum++;
+-#ifdef WITH_DEBUG_NTLM
+-	WLog_DBG(TAG, "Signature (length = %" PRIu32 ")", signature_buffer->cbBuffer);
+-	winpr_HexDump(TAG, WLOG_DEBUG, signature_buffer->pvBuffer, signature_buffer->cbBuffer);
+-#endif
+ 	return SEC_E_OK;
+ }
+ 
+ static SECURITY_STATUS SEC_ENTRY ntlm_DecryptMessage(PCtxtHandle phContext, PSecBufferDesc pMessage,
+                                                      ULONG MessageSeqNo, PULONG pfQOP)
+ {
+-	int index;
+-	int length;
+-	void* data;
+ 	UINT32 SeqNo;
+-	UINT32 value;
+ 	BYTE digest[WINPR_MD5_DIGEST_LENGTH] = { 0 };
+ 	BYTE checksum[8] = { 0 };
+ 	UINT32 version = 1;
+-	WINPR_HMAC_CTX* hmac;
+ 	NTLM_CONTEXT* context;
+ 	BYTE expected_signature[WINPR_MD5_DIGEST_LENGTH] = { 0 };
+-	PSecBuffer data_buffer = NULL;
+-	PSecBuffer signature_buffer = NULL;
++	size_t dataCount = 0;
++	PSecBuffer signature_buffer;
+ 	SeqNo = (UINT32)MessageSeqNo;
+ 	context = (NTLM_CONTEXT*)sspi_SecureHandleGetLowerPointer(phContext);
++	if (!context)
++		return SEC_E_INVALID_HANDLE;
+ 
+-	for (index = 0; index < (int)pMessage->cBuffers; index++)
+-	{
+-		if (pMessage->pBuffers[index].BufferType == SECBUFFER_DATA)
+-			data_buffer = &pMessage->pBuffers[index];
+-		else if (pMessage->pBuffers[index].BufferType == SECBUFFER_TOKEN)
+-			signature_buffer = &pMessage->pBuffers[index];
+-	}
+-
+-	if (!data_buffer)
++	signature_buffer = ntlm_find_buffers(pMessage, &dataCount);
++	if ((dataCount == 0) || !signature_buffer)
+ 		return SEC_E_INVALID_TOKEN;
+-
+-	if (!signature_buffer)
++	if (signature_buffer->cbBuffer < 16)
+ 		return SEC_E_INVALID_TOKEN;
+ 
+-	/* Copy original data buffer */
+-	length = data_buffer->cbBuffer;
+-	data = malloc(length);
+-
+-	if (!data)
+-		return SEC_E_INSUFFICIENT_MEMORY;
+-
+-	CopyMemory(data, data_buffer->pvBuffer, length);
+-
+-	/* Decrypt message using with RC4, result overwrites original buffer */
+-
+ 	if (context->confidentiality)
+-		winpr_RC4_Update(context->RecvRc4Seal, length, (BYTE*)data, (BYTE*)data_buffer->pvBuffer);
+-	else
+-		CopyMemory(data_buffer->pvBuffer, data, length);
+-
+-	/* Compute the HMAC-MD5 hash of ConcatenationOf(seq_num,data) using the client signing key */
+-	hmac = winpr_HMAC_New();
+-
+-	if (hmac &&
+-	    winpr_HMAC_Init(hmac, WINPR_MD_MD5, context->RecvSigningKey, WINPR_MD5_DIGEST_LENGTH))
+-	{
+-		Data_Write_UINT32(&value, SeqNo);
+-		winpr_HMAC_Update(hmac, (void*)&value, 4);
+-		winpr_HMAC_Update(hmac, (void*)data_buffer->pvBuffer, data_buffer->cbBuffer);
+-		winpr_HMAC_Final(hmac, digest, WINPR_MD5_DIGEST_LENGTH);
+-		winpr_HMAC_Free(hmac);
+-	}
+-	else
+ 	{
+-		winpr_HMAC_Free(hmac);
+-		free(data);
+-		return SEC_E_INSUFFICIENT_MEMORY;
++		if (!ntlm_rc4_buffers(context->RecvRc4Seal, pMessage))
++			return SEC_E_INSUFFICIENT_MEMORY;
+ 	}
+ 
+-#ifdef WITH_DEBUG_NTLM
+-	WLog_DBG(TAG, "Encrypted Data Buffer (length = %d)", length);
+-	winpr_HexDump(TAG, WLOG_DEBUG, data, length);
+-	WLog_DBG(TAG, "Data Buffer (length = %" PRIu32 ")", data_buffer->cbBuffer);
+-	winpr_HexDump(TAG, WLOG_DEBUG, data_buffer->pvBuffer, data_buffer->cbBuffer);
+-#endif
+-	free(data);
+-	/* RC4-encrypt first 8 bytes of digest */
+-	winpr_RC4_Update(context->RecvRc4Seal, 8, digest, checksum);
+-	/* Concatenate version, ciphertext and sequence number to build signature */
++	if (!ntlm_compute_digest(context->RecvSigningKey, SeqNo, pMessage, digest))
++		return SEC_E_INSUFFICIENT_MEMORY;
++
++	if (!winpr_RC4_Update(context->RecvRc4Seal, 8, digest, checksum))
++		return SEC_E_MESSAGE_ALTERED;
+ 	Data_Write_UINT32(expected_signature, version);
+ 	CopyMemory(&expected_signature[4], (void*)checksum, 8);
+ 	Data_Write_UINT32(&expected_signature[12], SeqNo);
+@@ -1172,14 +1154,7 @@
+ 
+ 	if (memcmp(signature_buffer->pvBuffer, expected_signature, 16) != 0)
+ 	{
+-		/* signature verification failed! */
+ 		WLog_ERR(TAG, "signature verification failed, something nasty is going on!");
+-#ifdef WITH_DEBUG_NTLM
+-		WLog_ERR(TAG, "Expected Signature:");
+-		winpr_HexDump(TAG, WLOG_ERROR, expected_signature, 16);
+-		WLog_ERR(TAG, "Actual Signature:");
+-		winpr_HexDump(TAG, WLOG_ERROR, (BYTE*)signature_buffer->pvBuffer, 16);
+-#endif
+ 		return SEC_E_MESSAGE_ALTERED;
+ 	}
+ 
