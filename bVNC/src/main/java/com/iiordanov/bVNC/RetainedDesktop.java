@@ -59,6 +59,7 @@ final class RetainedDesktop {
                         event == RemoteClientLibConstants.RDP_DISPLAY_DRIVER_FAILURE ? R.string.fold_log_display :
                         R.string.fold_log_disconnected;
                 if (AccountLock.report(app, profile, codes)) { reason = R.string.fold_account_locked; network = false; }
+                else if (AccountLock.reportRejection(app, profile, codes)) { reason = R.string.fold_login_rejected; network = false; }
                 close(reason, codes);
                 RemoteCanvasActivity window = returning == null ? null : returning.get();
                 if (window != null && !window.isFinishing() && !window.isDestroyed()) {

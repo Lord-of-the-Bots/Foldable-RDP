@@ -124,6 +124,8 @@
   <string name="fold_log_hidden">Session window hidden</string>
   <string name="fold_log_ssh_key">SSH host key rejected by the user</string>
   <string name="fold_account_locked">Windows reports that the account is locked.</string>
+  <string name="fold_login_rejected">Sign-in failed</string>
+  <string name="fold_check_login">Check your saved credentials before trying again. Repeated failures can lock the account.</string>
   <string name="fold_unlock_question">After the account is unlocked, you can try to sign in once.</string>
   <string name="fold_try_once">Try once</string>
   <string name="fold_log_detached">Session window released. Connection kept open</string>

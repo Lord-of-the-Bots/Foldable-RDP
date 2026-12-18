@@ -17,12 +17,24 @@ final class AccountLock {
         return true;
     }
 
+    static boolean reportRejection(Context context, Connection profile, long codes) {
+        // FreeRDP authentication failure, logon failure or incorrect password.
+        int error = (int) codes;
+        if (error != 0x00020009 && error != 0x00020014 && error != 0x00020015) return false;
+        context.getSharedPreferences(STORE, 0).edit().putBoolean("rejected_" + key(profile), true).apply();
+        return true;
+    }
+
+    static boolean rejected(Context context, Connection profile) {
+        return context.getSharedPreferences(STORE, 0).getBoolean("rejected_" + key(profile), false);
+    }
+
     static boolean blocked(Context context, Connection profile) {
         return context.getSharedPreferences(STORE, 0).getBoolean(key(profile), false);
     }
 
     static void confirmedLogin(Context context, Connection profile) {
-        context.getSharedPreferences(STORE, 0).edit().remove(key(profile)).apply();
+        context.getSharedPreferences(STORE, 0).edit().remove(key(profile)).remove("rejected_" + key(profile)).apply();
     }
 
     private static String key(Connection profile) {

@@ -53,7 +53,7 @@ class CredentialsObtainer(
                 connection.password = obtainedString[2]
                 connection.keepPassword = save
                 connection.save(context)
-                handler.sendEmptyMessage(RemoteClientLibConstants.REINIT_SESSION)
+                handler.obtainMessage(RemoteClientLibConstants.REINIT_SESSION, this).sendToTarget()
             }
 
             GetTextFragment.DIALOG_ID_GET_RDP_GATEWAY_CREDENTIALS -> {
@@ -63,7 +63,7 @@ class CredentialsObtainer(
                 connection.rdpGatewayPassword = obtainedString[2]
                 connection.keepRdpGatewayPassword = save
                 connection.save(context)
-                handler.sendEmptyMessage(RemoteClientLibConstants.REINIT_SESSION)
+                handler.obtainMessage(RemoteClientLibConstants.REINIT_SESSION, this).sendToTarget()
             }
 
             GetTextFragment.DIALOG_ID_GET_SPICE_PASSWORD -> {
