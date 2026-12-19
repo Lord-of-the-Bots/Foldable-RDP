@@ -115,8 +115,6 @@
   <string name="fold_log_hidden">Окно сеанса скрыто</string>
   <string name="fold_log_ssh_key">Пользователь отклонил ключ SSH-сервера</string>
   <string name="fold_account_locked">Windows сообщила о блокировке учётной записи.</string>
-  <string name="fold_login_rejected">Не удалось войти</string>
-  <string name="fold_check_login">Проверьте сохранённые данные входа. Повторные ошибки могут привести к блокировке учётной записи.</string>
   <string name="fold_unlock_question">Когда учётная запись будет разблокирована, можно повторить вход один раз.</string>
   <string name="fold_try_once">Повторить один раз</string>
   <string name="fold_log_detached">Окно сеанса закрыто. Соединение сохранено</string>

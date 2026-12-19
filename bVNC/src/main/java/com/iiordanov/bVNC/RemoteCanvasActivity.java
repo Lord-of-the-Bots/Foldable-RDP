@@ -450,7 +450,7 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
     private boolean promptForRestoredPassword;
     private boolean promptForRestoredGateway;
 
-    public boolean allowRdpAttempt(boolean credentialsEntered) {
+    public boolean allowRdpAttempt() {
         if (!Utils.isFoldable(this)) return true;
         boolean blocked = AccountLock.blocked(this, connection);
         if ((!blocked || confirmLockedLogin) && (promptForRestoredPassword || promptForRestoredGateway)) {
@@ -461,11 +461,7 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
             handler.sendEmptyMessage(question);
             return false;
         }
-        boolean rejected = AccountLock.rejected(this, connection);
-        if (!blocked && (!rejected || credentialsEntered)) {
-            tryingLockedLogin = rejected;
-            return true;
-        }
+        if (!blocked) return true;
         if (confirmLockedLogin) {
             confirmLockedLogin = false;
             tryingLockedLogin = true;
@@ -474,8 +470,7 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
         remoteConnection.pd.dismiss();
         if (accountLockDialog == null) {
             accountLockDialog = new AlertDialog.Builder(this)
-                    .setTitle(blocked ? R.string.fold_account_locked : R.string.fold_login_rejected)
-                    .setMessage(blocked ? R.string.fold_unlock_question : R.string.fold_check_login)
+                    .setTitle(R.string.fold_account_locked).setMessage(R.string.fold_unlock_question)
                     .setNegativeButton(android.R.string.cancel, (dialog, which) -> finishAndRemoveTask())
                     .setOnCancelListener(dialog -> finishAndRemoveTask())
                     .setPositiveButton(R.string.fold_try_once, (dialog, which) -> {
@@ -490,22 +485,10 @@ public class RemoteCanvasActivity extends AppCompatActivity implements
         return false;
     }
 
-    public boolean rejectedLogin() {
-        return connection != null && Utils.isFoldable(this) && AccountLock.rejected(this, connection);
-    }
-
     public boolean handleLockedAccount() {
         if (connection == null || !Utils.isFoldable(this) || !remoteConnection.maintainConnection
-                || !(remoteConnection.getRfbConn() instanceof com.undatech.opaque.RdpCommunicator rdp)) return false;
-        long codes = rdp.getErrorCodesBeforeStop();
-        if (!AccountLock.report(this, connection, codes)) {
-            if (AccountLock.reportRejection(this, connection, codes)) {
-                handler.removeCallbacks(reconnectCheck);
-                confirmLockedLogin = false;
-                tryingLockedLogin = false;
-            }
-            return false;
-        }
+                || !(remoteConnection.getRfbConn() instanceof com.undatech.opaque.RdpCommunicator rdp)
+                || !AccountLock.report(this, connection, rdp.getErrorCodesBeforeStop())) return false;
         handler.removeCallbacks(reconnectCheck);
         logSessionEvent(R.string.fold_account_locked, true, true);
         remoteConnection.showFatalMessageAndQuit(getString(R.string.fold_account_locked));

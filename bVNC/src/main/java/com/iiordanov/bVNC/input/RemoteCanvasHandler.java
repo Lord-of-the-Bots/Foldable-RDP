@@ -463,8 +463,7 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
                         context.getString(R.string.enter_rdp_credentials),
                         obtainer, GetTextFragment.CredentialsWithDomain,
                         R.string.enter_rdp_credentials, R.string.enter_rdp_credentials,
-                        connection.getUserName(), connection.getRdpDomain(),
-                        context instanceof RemoteCanvasActivity view && view.rejectedLogin() ? "" : connection.getPassword(),
+                        connection.getUserName(), connection.getRdpDomain(), connection.getPassword(),
                         connection.getKeepPassword());
                 break;
             case RemoteClientLibConstants.GET_RDP_GATEWAY_CREDENTIALS:
@@ -474,8 +473,7 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
                         context.getString(R.string.enter_gateway_credentials),
                         obtainer, GetTextFragment.CredentialsWithDomain,
                         R.string.enter_gateway_credentials, R.string.enter_gateway_credentials,
-                        connection.getRdpGatewayUsername(), connection.getRdpGatewayDomain(),
-                        context instanceof RemoteCanvasActivity view && view.rejectedLogin() ? "" : connection.getRdpGatewayPassword(),
+                        connection.getRdpGatewayUsername(), connection.getRdpGatewayDomain(), connection.getRdpGatewayPassword(),
                         connection.getKeepRdpGatewayPassword());
                 break;
             case RemoteClientLibConstants.GET_SPICE_PASSWORD:
@@ -566,7 +564,7 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
                 if (remoteConnection instanceof com.iiordanov.bVNC.protocol.RemoteRdpConnection && context instanceof RemoteCanvasActivity desktop) {
                     if (Utils.isFoldable(context) && remoteConnection.getRfbConn() instanceof com.undatech.opaque.RdpCommunicator rdp
                             && rdp.hasActiveLogin()) break;
-                    if (!desktop.allowRdpAttempt(msg.obj == obtainer)) break;
+                    if (!desktop.allowRdpAttempt()) break;
                     desktop.logConnectionAttempt();
                 }
                 remoteConnection.initializeConnection();
