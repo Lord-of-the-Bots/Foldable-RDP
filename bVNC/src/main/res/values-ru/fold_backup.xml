@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fold_drive_needs_permission">Подключить память телефона к этому ПК (нужно разрешение)</string>
+    <string name="fold_backup_scope">В XML сохраняются компьютеры, пароли, выбор диска телефона, настройки экранов и управления, буфера обмена, подсветки и таймеров отключения. Мастер-пароль не защищает этот файл. Храните его в безопасном месте.\n\nПри импорте компьютеры добавятся как копии, а настройки из файла заменят текущие. Можно выбрать и старый XML или профиль управления в JSON.</string>
+    <string name="fold_backup_working">Перенос настроек…</string>
+    <string name="fold_backup_saved">Резервная копия сохранена</string>
+    <string name="fold_backup_loaded">Импорт завершён. Добавлено ПК: %1$d</string>
+    <string name="fold_profile_loaded">Профиль управления загружен</string>
+    <string name="fold_backup_import_failed">Не удалось импортировать файл. Проверьте доступ к нему и формат резервной копии.</string>
+    <string name="fold_backup_export_failed">Не удалось сохранить копию. Проверьте свободное место и доступ к папке. Если файл появился, он может быть неполным.</string>
+</resources>

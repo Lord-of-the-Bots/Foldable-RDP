@@ -21,6 +21,8 @@ public class ClipboardTransferService extends Service {
     private int foregroundId;
     private long nextPromotion;
 
+    public static boolean hasActiveTransfers() { return RdpClipboard.hasActiveTransfers(); }
+
     @Override public IBinder onBind(Intent intent) {
         bound = this;
         return new Binder();

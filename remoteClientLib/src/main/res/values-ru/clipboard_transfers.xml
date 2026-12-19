@@ -1,0 +1,7 @@
+<resources>
+    <string name="clipboard_stalled">Буфер обмена на %1$s не отвечает. Если копирование не возобновится, переподключитесь к этому ПК.</string>
+    <string name="clipboard_cache_full">На телефоне недостаточно места для подготовки файла.</string>
+    <string name="clipboard_prepare_failed">Не удалось определить размер файла на телефоне.</string>
+    <string name="clipboard_read_timeout">Телефон не успел передать данные. Если файл в облаке, сначала скачайте его.</string>
+    <string name="clipboard_phone_read_failed">Не удалось прочитать файл на телефоне. Проверьте, доступен ли он.</string>
+</resources>

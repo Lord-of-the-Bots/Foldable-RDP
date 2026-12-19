@@ -1,0 +1,7 @@
+<resources>
+    <string name="clipboard_stalled">Clipboard on %1$s is not responding. If copying still fails, reconnect to that PC.</string>
+    <string name="clipboard_cache_full">Not enough space on the phone to prepare the file.</string>
+    <string name="clipboard_prepare_failed">Could not determine the size of the file on the phone.</string>
+    <string name="clipboard_read_timeout">The phone could not provide the file in time. For a cloud file, download it first.</string>
+    <string name="clipboard_phone_read_failed">Could not read the file on the phone. Check that it is still available.</string>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fold_drive_needs_permission">Share phone storage with this PC (permission required)</string>
+    <string name="fold_backup_scope">The XML backup includes PCs, saved passwords, phone storage choices, display and control profiles, clipboard settings, screen wake and idle timers. The file is not protected by your master password. Keep it private.\n\nImport adds PCs as copies and applies the included settings. Older XML files and control profile JSON files are supported.</string>
+    <string name="fold_backup_working">Transferring settings…</string>
+    <string name="fold_backup_saved">Backup saved</string>
+    <string name="fold_backup_loaded">Import complete. PCs added: %1$d</string>
+    <string name="fold_profile_loaded">Control profile imported</string>
+    <string name="fold_backup_import_failed">Couldn’t import the file. Check file access and the backup format.</string>
+    <string name="fold_backup_export_failed">Couldn’t save the backup. Check free space and write access. Discard any incomplete file.</string>
+</resources>

@@ -316,8 +316,9 @@ abstract public class RemoteConnection implements PointerInputHandler, KeyInputH
         }
 
         if (connection != null && !Utils.isDoNotShowDesktopThumbnails(context)) {
-            Log.d(TAG, "Saving screenshot to " + context.getFilesDir() + "/" + connection.getScreenshotFilename());
-            canvas.writeScreenshotToFile(context.getFilesDir() + "/" + connection.getScreenshotFilename(), 720);
+            String path = context.getFilesDir() + "/" + connection.getScreenshotFilename();
+            if (Utils.isFoldable(context)) DesktopPreviewWriter.enqueue(path, canvas.getBitmap());
+            else canvas.writeScreenshotToFile(path, 720);
         }
         onDestroy();
     }

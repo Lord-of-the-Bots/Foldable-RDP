@@ -553,6 +553,17 @@ public class ConnectionBean extends AbstractConnectionBean implements Comparable
         Database.runWritable(context, db -> db.delete(GEN_TABLE_NAME, INVISIBLE_SELECTION, null));
     }
 
+    /** A running session may be older than the card in the editor. */
+    public synchronized void saveInputMode(Context context) {
+        if (ephemeral || connectionConfigFile != null || get_Id() <= 0) return;
+        ContentValues mode = new ContentValues(3);
+        mode.put(GEN_FIELD_INPUTMODE, getInputMode());
+        mode.put(GEN_FIELD_FOLLOWMOUSE, getFollowMouse());
+        mode.put(GEN_FIELD_FOLLOWPAN, getFollowPan());
+        String[] id = {Long.toString(get_Id())};
+        Database.runWritable(context, db -> db.update(GEN_TABLE_NAME, mode, GEN_FIELD__ID + " = ?", id));
+    }
+
     public synchronized void save(Context c) {
         Log.d(TAG, "save called");
         if (ephemeral) {
@@ -581,6 +592,9 @@ public class ConnectionBean extends AbstractConnectionBean implements Comparable
         }
         if (!getKeepPassword()) {
             values.put(GEN_FIELD_PASSWORD, "");
+        }
+        if (!getKeepRdpGatewayPassword()) {
+            values.put(GEN_FIELD_RDPGATEWAYPASSWORD, "");
         }
         if (!getKeepSvncPassphrase()) {
             values.put(GEN_FIELD_SVNCPASSPHRASE, "");

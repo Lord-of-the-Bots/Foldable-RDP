@@ -17,7 +17,7 @@ import com.undatech.remoteClientUi.R;
 public final class DesktopDock extends LinearLayout {
     private final Rect bounds = new Rect();
     private final SharedPreferences preferences;
-    private int edge;
+    private int edge, visibleEdge;
     private float fraction;
     private float downX, downY, startX, startY;
     private boolean dragging;
@@ -28,6 +28,7 @@ public final class DesktopDock extends LinearLayout {
         preferences = context.getSharedPreferences("desktop_dock", Context.MODE_PRIVATE);
         edge = Math.max(0, Math.min(3, preferences.getInt("edge", 1)));
         fraction = Math.max(0, Math.min(1, preferences.getFloat("fraction", .5f)));
+        visibleEdge = edge;
         setOrientation(edge < 2 ? VERTICAL : HORIZONTAL);
         setId(R.id.foldDock);
         setPadding(dp(3), dp(3), dp(3), dp(3));
@@ -109,7 +110,12 @@ public final class DesktopDock extends LinearLayout {
     }
 
     private void arrange() {
-        setOrientation(edge < 2 ? VERTICAL : HORIZONTAL);
+        // Only move the controls temporarily when the keyboard covers their preferred edge.
+        int span = getChildCount() * dp(48) + getPaddingTop() + getPaddingBottom();
+        visibleEdge = edge;
+        if (edge < 2 && bounds.height() < span && bounds.width() >= span) visibleEdge = 2;
+        if (edge >= 2 && bounds.width() < span && bounds.height() >= span) visibleEdge = 1;
+        setOrientation(visibleEdge < 2 ? VERTICAL : HORIZONTAL);
         requestLayout();
         post(this::place);
     }
@@ -120,6 +126,7 @@ public final class DesktopDock extends LinearLayout {
     }
 
     private void place() {
+            int edge = visibleEdge;
             float x = edge < 2 ? (edge == 0 ? bounds.left : bounds.right - getWidth())
                     : bounds.left + fraction * Math.max(0, bounds.width() - getWidth());
             float y = edge >= 2 ? (edge == 2 ? bounds.top : bounds.bottom - getHeight())

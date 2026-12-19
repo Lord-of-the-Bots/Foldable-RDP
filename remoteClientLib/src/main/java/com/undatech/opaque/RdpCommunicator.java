@@ -369,6 +369,25 @@ public class RdpCommunicator extends RfbConnectable implements RdpKeyboardMapper
         }
     }
 
+    public synchronized void commitUnicode(String text, int start, int end) {
+        // Queue short runs on the same executor as hardware keys and pointer events.
+        // Each down/up pair stays together, without a timer between IME characters.
+        for (int first = start; first < end; ) {
+            int boundary = Math.min(end, first + 32);
+            if (boundary < end && Character.isHighSurrogate(text.charAt(boundary - 1))) boundary++;
+            final int from = first, to = boundary;
+            runMethodOnInputThread(() -> {
+                long instance = session.getInstance();
+                for (int i = from; i < to; i++) {
+                    int c = text.charAt(i);
+                    LibFreeRDP.sendUnicodeKeyEvent(instance, c, true);
+                    LibFreeRDP.sendUnicodeKeyEvent(instance, c, false);
+                }
+            });
+            first = boundary;
+        }
+    }
+
     private void sendUnicodeKeyOnNewThread(int unicodeKey, boolean down) {
         runMethodOnInputThread(() -> sendUnicodeKey(unicodeKey, down));
     }

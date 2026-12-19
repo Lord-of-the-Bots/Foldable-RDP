@@ -43,20 +43,31 @@ public final class ClipboardDocuments extends DocumentsProvider {
     private static final String[] COLUMNS = {Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME,
             Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE, Document.COLUMN_FLAGS, Document.COLUMN_LAST_MODIFIED};
     private static final AtomicReference<Selection> published = new AtomicReference<>();
+    private static final LinkedHashMap<String, Selection> inProgress = new LinkedHashMap<>();
     private static final AtomicLong lastFailure = new AtomicLong(-10000);
     private interface Failure { void report(IOException error); }
     static String authority(Context ctx) { return ctx.getPackageName() + ".clipboard.documents"; }
     static synchronized void publish(Selection selection) {
         Selection old = published.getAndSet(selection);
-        if (old != null && old != selection && old.grantContext != null) {
-            for (Uri tree : old.grantedTrees)
-                old.grantContext.revokeUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            old.grantedTrees.clear();
+        if (old != null && old != selection) {
+            if (old.bridge.hasPhoneGroup(old.revision)) inProgress.put(old.token, old);
+            else old.revoke();
+        }
+        pruneGroups();
+    }
+    private static void pruneGroups() {
+        java.util.Iterator<Selection> groups = inProgress.values().iterator();
+        while (groups.hasNext()) {
+            Selection group = groups.next();
+            if (group.bridge.hasPhoneGroup(group.revision)) continue;
+            groups.remove();
+            group.revoke();
         }
     }
     static synchronized void discardStale() {
         Selection s = published.get();
         if (s != null && !s.bridge.hasDocuments(s.revision)) publish(null);
+        else pruneGroups();
     }
 
     static final class Node {
@@ -83,6 +94,13 @@ public final class ClipboardDocuments extends DocumentsProvider {
         final ArrayList<Node> nodes = new ArrayList<>();
         final LinkedHashSet<Uri> grantedTrees = new LinkedHashSet<>();
         Context grantContext;
+        void revoke() {
+            if (grantContext == null) return;
+            for (Uri tree : grantedTrees)
+                grantContext.revokeUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            grantedTrees.clear();
+            grantContext = null;
+        }
         final Node root;
         Selection(ClipboardBridge bridge, long revision, byte[] descriptors) throws IOException {
             this.bridge = bridge;
@@ -175,8 +193,18 @@ public final class ClipboardDocuments extends DocumentsProvider {
         if (s == null || !s.bridge.hasDocuments(s.revision)) throw new FileNotFoundException("Clipboard changed");
         return s;
     }
+    private static synchronized Selection selection(String id) throws FileNotFoundException {
+        int separator = id == null ? -1 : id.lastIndexOf('-');
+        if (separator <= 0) throw new FileNotFoundException();
+        String token = id.substring(0, separator);
+        Selection s = published.get();
+        if (s != null && s.token.equals(token) && s.bridge.hasDocuments(s.revision)) return s;
+        s = inProgress.get(token);
+        if (s == null || !s.bridge.hasPhoneGroup(s.revision)) throw new FileNotFoundException("Clipboard changed");
+        return s;
+    }
     @Override public Cursor queryDocument(String documentId, String[] projection) throws FileNotFoundException {
-        Selection s = selection();
+        Selection s = selection(documentId);
         Node n = s.resolve(documentId);
         if (n.directory) allowFolderTraversal(s, n);
         MatrixCursor result = new MatrixCursor(projection == null ? COLUMNS : projection);
@@ -212,7 +240,7 @@ public final class ClipboardDocuments extends DocumentsProvider {
         }
     }
     @Override public Cursor queryChildDocuments(String parentId, String[] projection, String order) throws FileNotFoundException {
-        Node parent = selection().resolve(parentId);
+        Node parent = selection(parentId).resolve(parentId);
         if (!parent.directory) throw new FileNotFoundException();
         MatrixCursor result = new MatrixCursor(projection == null ? COLUMNS : projection);
         for (Node child : parent.children.values()) row(result, child);
@@ -220,7 +248,7 @@ public final class ClipboardDocuments extends DocumentsProvider {
     }
     @Override public boolean isChildDocument(String parentId, String childId) {
         try {
-            Selection s = selection();
+            Selection s = selection(parentId);
             Node parent = s.resolve(parentId);
             for (Node n = s.resolve(childId).parent; n != null; n = n.parent) if (n == parent) return true;
         } catch (FileNotFoundException ignored) {}
@@ -230,7 +258,7 @@ public final class ClipboardDocuments extends DocumentsProvider {
     @Override public DocumentsContract.Path findDocumentPath(String parentId, String documentId) throws FileNotFoundException {
         // Clipboard items belong to a selection tree with no browsable storage root.
         if (parentId == null) return super.findDocumentPath(null, documentId);
-        Selection selection = selection();
+        Selection selection = selection(documentId);
         Node parent = selection.resolve(parentId);
         ArrayList<String> path = new ArrayList<>();
         for (Node node = selection.resolve(documentId); node != null; node = node.parent) {
@@ -258,7 +286,12 @@ public final class ClipboardDocuments extends DocumentsProvider {
     @Override public ParcelFileDescriptor openDocument(String id, String mode, CancellationSignal signal) throws FileNotFoundException {
         if (!"r".equals(mode)) throw new FileNotFoundException("Read-only clipboard");
         if (signal != null) signal.throwIfCanceled();
-        Selection s = selection();
+        Selection s;
+        try { s = selection(id); }
+        catch (FileNotFoundException changed) {
+            showReadFailure(new ClipboardBridge.ClipboardReplaced());
+            throw changed;
+        }
         Node n = s.resolve(id);
         // A directory can be enumerated, but a caller probing it as a stream gets no file.
         if (n.directory) {
@@ -271,6 +304,7 @@ public final class ClipboardDocuments extends DocumentsProvider {
         try {
             ClipboardBridge.RemoteFile file = s.bridge.openRemoteFile(s.revision, n.index);
             file.observePhoneReads(n.name);
+            RdpClipboard.scheduleExpiry();
             try {
                 if (signal != null) signal.setOnCancelListener(file::close);
                 if (Build.VERSION.SDK_INT >= 26) {

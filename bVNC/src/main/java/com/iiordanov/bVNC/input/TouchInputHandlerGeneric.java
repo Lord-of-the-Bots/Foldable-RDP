@@ -424,7 +424,12 @@ abstract class TouchInputHandlerGeneric extends GestureDetector.SimpleOnGestureL
 
         final int action = e.getActionMasked();
         final int index = e.getActionIndex();
-        final int pointerID = e.getPointerId(index);
+        // This handler dispatches by contact count. Android contact IDs can be non-contiguous
+        // and either finger may leave a two-finger tap first.
+        final int pointerID = this instanceof DesktopTouchpad
+                ? (action == MotionEvent.ACTION_POINTER_DOWN || action == MotionEvent.ACTION_POINTER_UP
+                    ? e.getPointerCount() - 1 : 0)
+                : e.getPointerId(index);
         final int meta = e.getMetaState();
 
         if (action == MotionEvent.ACTION_CANCEL) {
@@ -551,6 +556,10 @@ abstract class TouchInputHandlerGeneric extends GestureDetector.SimpleOnGestureL
                             remoteInput.getPointer().rightButtonDown(getX(e), getY(e), meta);
                             // Enter right-drag mode.
                             rightDragMode = true;
+                            if (this instanceof DesktopTouchpad && e.getPointerCount() == 2) {
+                                dragX = e.getX(1 - index);
+                                dragY = e.getY(1 - index);
+                            }
                             // Now the event must be passed on to the parent class in order to
                             // end scaling as it was certainly started when the second pointer went down.
                         }

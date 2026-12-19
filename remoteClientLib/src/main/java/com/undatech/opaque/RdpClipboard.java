@@ -276,10 +276,25 @@ final class RdpClipboard implements ClipboardBridge.Wire, ClipboardManager.OnPri
         }
     }
 
-    private static void scheduleExpiry() {
+    static boolean hasActiveTransfers() { return bridge.hasActiveTransfers(); }
+
+    @Override public void fileReadTimedOut() {
+        PhoneClipboardFiles.showError(app, com.undatech.remoteClientLib.R.string.clipboard_read_timeout);
+    }
+
+    @Override public void clipboardStalled() {
+        ui.post(() -> {
+            if (closed) return;
+            String message = app.getString(com.undatech.remoteClientLib.R.string.clipboard_stalled, transfers.computer());
+            android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_LONG).show();
+        });
+    }
+
+    static void scheduleExpiry() {
         if (ticking.compareAndSet(false, true)) ui.postDelayed(() -> {
             ticking.set(false);
             bridge.expire();
+            ClipboardDocuments.discardStale();
             if (bridge.hasRequests()) scheduleExpiry();
         }, 5000);
     }

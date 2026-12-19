@@ -160,6 +160,13 @@ final class BackgroundDisconnect implements Application.ActivityLifecycleCallbac
     }
 
     private void expire() {
+        // A transfer can span multiple PCs, including a retained desktop with no window.
+        // Keep the original deadline and recheck only while an overdue transfer is running.
+        if (com.undatech.opaque.ClipboardTransferService.hasActiveTransfers()) {
+            if (sleepDeadline != null) sleepDeadline.cancel();
+            handler.postDelayed(tick, 1000);
+            return;
+        }
         reset(prefs.edit().putLong(GENERATION, generation() + 1));
         DesktopWorkspace.disconnectInBackground(app);
     }

@@ -133,6 +133,7 @@ public class Database extends SQLiteOpenHelper {
     static final int DBV_2_2_4 = 640;
     static final int DBV_2_2_5 = 641;
     static final int CURRVERS = DBV_2_2_5;
+    private static volatile boolean gatewayChoiceApplied;
     private static final String dbName = "VncDatabase";
     private static String password = "";
 
@@ -177,6 +178,18 @@ public class Database extends SQLiteOpenHelper {
 
     public SQLiteDatabase getReadableDatabase() {
         return getReadableDatabase(Database.password);
+    }
+
+    @Override public void onOpen(SQLiteDatabase db) {
+        super.onOpen(db);
+        if (gatewayChoiceApplied || db.isReadOnly() || !Utils.isFoldable(context)) return;
+        // Earlier clients could write a gateway password even with "Remember" unchecked.
+        // No schema change is needed. A downgrade and subsequent upgrade may repeat this.
+        db.execSQL("UPDATE " + AbstractConnectionBean.GEN_TABLE_NAME
+                + " SET " + AbstractConnectionBean.GEN_FIELD_RDPGATEWAYPASSWORD + " = '' WHERE "
+                + AbstractConnectionBean.GEN_FIELD_KEEPRDPGATEWAYPASSWORD + " = 0 AND "
+                + AbstractConnectionBean.GEN_FIELD_RDPGATEWAYPASSWORD + " <> ''");
+        gatewayChoiceApplied = true;
     }
 
     public boolean changeDatabasePassword(String newPassword) {

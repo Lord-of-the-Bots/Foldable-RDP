@@ -22,8 +22,6 @@ package com.undatech.opaque;
 
 import android.app.Activity;
 import android.content.Context;
-import android.graphics.Bitmap;
-import android.graphics.BitmapFactory;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -40,7 +38,6 @@ import com.iiordanov.bVNC.DesktopSessions;
 import com.iiordanov.bVNC.Utils;
 import com.undatech.remoteClientUi.R;
 
-import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -48,7 +45,34 @@ import java.util.Map;
 public class LabeledImageApapter extends BaseAdapter {
     private static final String TAG = "LabeledImageApapter";
     List<Connection> filteredConnectionsByPosition = new ArrayList<>();
-    String[] filter = null;
+    private final List<Connection> all = new ArrayList<>();
+    private final List<String> indexed = new ArrayList<>();
+
+    int totalCount() { return all.size(); }
+
+    void setFilter(String[] terms) {
+        filteredConnectionsByPosition.clear();
+        for (int i = 0; i < all.size(); i++) {
+            Connection c = all.get(i);
+            if (terms.length == 0) {
+                filteredConnectionsByPosition.add(c);
+                continue;
+            }
+            if (indexed.size() <= i) {
+                String text = c.getLabel() + " " + c.getNickname() + " " + c.getAddress();
+                indexed.add(text.toLowerCase(java.util.Locale.ROOT));
+            }
+            boolean matches = true;
+            for (String term : terms) {
+                if (!indexed.get(i).contains(term)) {
+                    matches = false;
+                    break;
+                }
+            }
+            if (matches) filteredConnectionsByPosition.add(c);
+        }
+        notifyDataSetChanged();
+    }
     private Context context;
     private int numCols = 2;
     private String defaultLabel = "Untitled";
@@ -57,20 +81,8 @@ public class LabeledImageApapter extends BaseAdapter {
     public LabeledImageApapter(Context context, Map<String, Connection> connectionsByPosition, String[] filter, int maxNumCols) {
         this.context = context;
         this.numCols = maxNumCols;
-        this.filter = filter;
-        if (connectionsByPosition != null) {
-            for (Connection c : connectionsByPosition.values()) {
-                boolean include = true;
-                for (String item : this.filter) {
-                    if (!c.getLabel().toLowerCase().contains(item)) {
-                        include = false;
-                    }
-                }
-                if (include) {
-                    this.filteredConnectionsByPosition.add(c);
-                }
-            }
-        }
+        if (connectionsByPosition != null) all.addAll(connectionsByPosition.values());
+        setFilter(filter);
         doNotShowDesktopThumbnails = Utils.isDoNotShowDesktopThumbnails(context);
         if (doNotShowDesktopThumbnails) {
             numCols = 1;
@@ -112,28 +124,15 @@ public class LabeledImageApapter extends BaseAdapter {
         String screenshotFilePath = context.getFilesDir() + "/" + c.getScreenshotFilename();
         AppCompatImageView imageView = gridView.findViewById(R.id.grid_item_image);
         if (doNotShowDesktopThumbnails) {
+            imageView.setTag(null);
+            imageView.setImageDrawable(null);
             imageView.setVisibility(View.GONE);
             lp.height = GridView.LayoutParams.WRAP_CONTENT;
         } else {
             imageView.setVisibility(View.VISIBLE);
-            imageView.setScaleType(ImageView.ScaleType.FIT_CENTER);
-            boolean screenshotExists = new File(screenshotFilePath).exists();
-            if (screenshotExists) {
-                Log.d(TAG, "Setting screenshot from file " + screenshotFilePath);
-                BitmapFactory.Options options = new BitmapFactory.Options();
-                options.inJustDecodeBounds = true;
-                BitmapFactory.decodeFile(screenshotFilePath, options);
-                int target = Math.max(height, (int)(160 * context.getResources().getDisplayMetrics().density));
-                options.inSampleSize = 1;
-                while (Math.max(options.outWidth, options.outHeight) / (options.inSampleSize * 2) >= target)
-                    options.inSampleSize *= 2;
-                options.inJustDecodeBounds = false;
-                Bitmap gridImage = BitmapFactory.decodeFile(screenshotFilePath, options);
-                imageView.setImageBitmap(gridImage);
-            } else {
-                imageView.setImageResource(Utils.isFoldable(context) ? R.drawable.fold_computer : R.drawable.ic_screen_black_48dp);
-                imageView.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
-            }
+            int target = Math.max(height, (int) (160 * context.getResources().getDisplayMetrics().density));
+            ComputerPreviews.bind(imageView, screenshotFilePath, target,
+                    Utils.isFoldable(context) ? R.drawable.fold_computer : R.drawable.ic_screen_black_48dp);
         }
         if (Utils.isFoldable(context)) {
             // The visible close button is a separate touch target. Handle taps on the card itself too.
@@ -146,6 +145,7 @@ public class LabeledImageApapter extends BaseAdapter {
             gridView.findViewById(R.id.foldSessionStatus).setVisibility(showStatus ? View.VISIBLE : View.GONE);
             TextView badge = gridView.findViewById(R.id.foldSessionBadge);
             badge.setText(failure != null ? R.string.fold_session_disconnected
+                    : DesktopSessions.isConnecting(id) ? R.string.fold_session_connecting
                     : DesktopSessions.isReconnecting(id) ? R.string.fold_session_reconnecting : R.string.fold_session_open);
             badge.setBackgroundResource(failure != null ? R.drawable.fold_session_error_badge : R.drawable.fold_session_badge);
             badge.setMinHeight(failure == null ? 0 : Math.round(48 * context.getResources().getDisplayMetrics().density));

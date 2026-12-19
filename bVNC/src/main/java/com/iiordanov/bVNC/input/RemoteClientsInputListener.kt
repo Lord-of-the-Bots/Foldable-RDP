@@ -52,6 +52,11 @@ class RemoteClientsInputListener(
     override fun onKey(v: View?, keyCode: Int, evt: KeyEvent): Boolean {
         GeneralUtils.debugLog(App.debugLog, tag, "onKey, evt: $evt")
         var consumed: Boolean? = false
+        if (com.iiordanov.bVNC.Utils.isFoldable(activity) &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+                (keyCode == KeyEvent.KEYCODE_BACK && !evt.isFromSource(InputDevice.SOURCE_MOUSE)))) {
+            return false
+        }
         if (keyCode == KeyEvent.KEYCODE_MENU) {
             return if (evt.action == KeyEvent.ACTION_DOWN) activity.onKeyDown(
                 keyCode, evt

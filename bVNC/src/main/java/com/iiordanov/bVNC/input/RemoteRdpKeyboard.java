@@ -44,7 +44,8 @@ public class RemoteRdpKeyboard extends RemoteKeyboard {
     public void sendCommittedText(String text) {
         if (!rdpcomm.isInNormalProtocol()) return;
         boolean command = (onScreenMetaState & (CTRL_MASK | ALT_MASK | SUPER_MASK)) != 0;
-        for (char c : text.toCharArray()) {
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
             if (c == '\n' || c == '\t') {
                 int code = c == '\n' ? KeyEvent.KEYCODE_ENTER : KeyEvent.KEYCODE_TAB;
                 keyEvent(code, new KeyEvent(KeyEvent.ACTION_DOWN, code));
@@ -57,8 +58,9 @@ public class RemoteRdpKeyboard extends RemoteKeyboard {
                 KeyEvent[] events = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(new char[]{mapped});
                 if (events != null) for (KeyEvent event : events) keyEvent(event.getKeyCode(), event);
             } else {
-                rdpcomm.processUnicodeKey(c, true, true);
-                rdpcomm.processUnicodeKey(c, false, true);
+                int start = i;
+                while (i + 1 < text.length() && text.charAt(i + 1) != '\n' && text.charAt(i + 1) != '\t') i++;
+                rdpcomm.commitUnicode(text, start, i + 1);
             }
         }
     }

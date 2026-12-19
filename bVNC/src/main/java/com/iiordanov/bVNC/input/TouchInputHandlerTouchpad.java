@@ -114,19 +114,24 @@ public class TouchInputHandlerTouchpad extends TouchInputHandlerGeneric {
                 return true;
             }
 
-            // Make distanceX/Y display density independent.
-            float sensitivity = remoteInput.getPointer().getSensitivity();
-            distanceX = sensitivity * distanceX / displayDensity;
-            distanceY = sensitivity * distanceY / displayDensity;
-
-            // Compute the absolute new mouse position.
-            int newX = Math.round(remoteInput.getPointer().getX() + getDelta(-distanceX));
-            int newY = Math.round(remoteInput.getPointer().getY() + getDelta(-distanceY));
-
-            remoteInput.getPointer().moveMouse(newX, newY, meta);
+            moveBy(distanceX, distanceY, meta);
         }
         viewable.movePanToMakePointerVisible();
         return true;
+    }
+
+    protected void moveBy(float dx, float dy, int meta) {
+        var pointer = remoteInput.getPointer();
+        float speed = pointer.getSensitivity() / Math.max(.1f, displayDensity);
+        int x = Math.round(pointer.getX() + getDelta(-dx * speed));
+        int y = Math.round(pointer.getY() + getDelta(-dy * speed));
+        if (x != pointer.getX() || y != pointer.getY()) pointer.moveMouse(x, y, meta);
+    }
+
+    private float dragDelta(float distance) {
+        if (this instanceof DesktopTouchpad)
+            distance *= remoteInput.getPointer().getSensitivity() / Math.max(.1f, displayDensity);
+        return getDelta(distance);
     }
 
     /*
@@ -149,7 +154,7 @@ public class TouchInputHandlerTouchpad extends TouchInputHandlerGeneric {
             float distanceX = e.getX() - dragX;
             dragX = e.getX();
             // Compute the absolute new X coordinate.
-            return Math.round(remoteInput.getPointer().getX() + getDelta(distanceX));
+            return Math.round(remoteInput.getPointer().getX() + dragDelta(distanceX));
         }
         dragX = e.getX();
         return remoteInput.getPointer().getX();
@@ -164,7 +169,7 @@ public class TouchInputHandlerTouchpad extends TouchInputHandlerGeneric {
             float distanceY = e.getY() - dragY;
             dragY = e.getY();
             // Compute the absolute new Y coordinate.
-            return Math.round(remoteInput.getPointer().getY() + getDelta(distanceY));
+            return Math.round(remoteInput.getPointer().getY() + dragDelta(distanceY));
         }
         dragY = e.getY();
         return remoteInput.getPointer().getY();

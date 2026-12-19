@@ -126,6 +126,11 @@ public final class DesktopSessions {
         return session != null && session.isReconnecting();
     }
 
+    public static boolean isConnecting(String id) {
+        RemoteCanvasActivity session = find(id);
+        return session != null && !session.loginConfirmed() && !session.isReconnecting();
+    }
+
     static void retainedFailure(int task, String id, String reason) {
         DesktopWorkspace.forgetTask(task);
         if (id != null && !id.isEmpty() && !"0".equals(id)) failures.put(id, reason);

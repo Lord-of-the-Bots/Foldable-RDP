@@ -51,6 +51,21 @@ public class RemoteRdpPointer extends RemotePointer {
         setAccelerated(!relative && DEFAULT_ACCELERATED);
     }
 
+    @Override public boolean hardwareButtonsAsMouseEvents(int code, android.view.KeyEvent event, int meta) {
+        if (code == android.view.KeyEvent.KEYCODE_VOLUME_UP || code == android.view.KeyEvent.KEYCODE_VOLUME_DOWN)
+            return false;
+        if (code == android.view.KeyEvent.KEYCODE_BACK || code == android.view.KeyEvent.KEYCODE_CAMERA) {
+            if (code == android.view.KeyEvent.KEYCODE_BACK && !event.isFromSource(android.view.InputDevice.SOURCE_MOUSE))
+                return false;
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0)
+                rightButtonDown(getX(), getY(), meta);
+            else if (event.getAction() == android.view.KeyEvent.ACTION_UP)
+                releaseButton(getX(), getY(), meta);
+            return true;
+        }
+        return super.hardwareButtonsAsMouseEvents(code, event, meta);
+    }
+
     private void sendButtonDownOrMoveButtonDown(int x, int y, int metaState) {
         if (prevPointerMask == pointerMask) {
             moveMouseButtonDown(x, y, metaState);

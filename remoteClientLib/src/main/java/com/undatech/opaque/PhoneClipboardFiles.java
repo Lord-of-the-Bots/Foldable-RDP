@@ -7,6 +7,9 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.OpenableColumns;
@@ -32,7 +35,9 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
+import com.undatech.remoteClientLib.R;
 
 /** A selection of Android content URIs. Only Windows file requests open the contents. */
 final class PhoneClipboardFiles implements ClipboardBridge.LocalFiles {
@@ -42,6 +47,19 @@ final class PhoneClipboardFiles implements ClipboardBridge.LocalFiles {
         return t;
     });
     private static final int MAX_FILES = 16384;
+    private static final ExecutorService interrupts = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "RdpClipboardCancel");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final AtomicLong lastError = new AtomicLong(-10000);
+    static void showError(Context app, int message) {
+        long now = SystemClock.elapsedRealtime(), last = lastError.get();
+        if (now - last < 8000 || !lastError.compareAndSet(last, now)) return;
+        new Handler(Looper.getMainLooper()).post(() ->
+                android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_LONG).show());
+    }
+    private static final class CacheFull extends IOException {}
     private static final long WINDOWS_EPOCH = 11644473600000L;
     private static final Pattern DEVICE = Pattern.compile("(?i)(?:CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|(?:COM|LPT)[1-9¹²³])(?:\\..*)?");
     private static final String[] META = { Document.COLUMN_DISPLAY_NAME, Document.COLUMN_SIZE,
@@ -109,12 +127,24 @@ final class PhoneClipboardFiles implements ClipboardBridge.LocalFiles {
     }
     @Override public void describe(ClipboardBridge.Result reply) { submit(this::prepare, reply); }
     @Override public void read(int index, boolean size, long offset, int length, ClipboardBridge.Result reply) {
+        read(index, size, offset, length, null, reply);
+    }
+    @Override public void read(int index, boolean size, long offset, int length, ClipboardBridge.LocalRead request,
+                               ClipboardBridge.Result reply) {
         submit(() -> {
+            if (request != null && !request.active()) return null;
             if (prepare() == null || index < 0 || index >= entries.size()) return null;
             Entry entry = entries.get(index);
             if (entry.directory) return null;
-            if (size) return ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(entry.length()).array();
-            return entry.range(offset, length);
+            try {
+                if (size) return ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(entry.length(request)).array();
+                return entry.range(offset, length, request);
+            } catch (IOException | RuntimeException error) {
+                if (entry.sourceIndex < 0 && (request == null || request.active()))
+                    showError(app, error instanceof CacheFull ? R.string.clipboard_cache_full :
+                            size ? R.string.clipboard_prepare_failed : R.string.clipboard_phone_read_failed);
+                throw error;
+            }
         }, reply);
     }
     private final Object metadataLock = new Object();
@@ -171,17 +201,23 @@ final class PhoneClipboardFiles implements ClipboardBridge.LocalFiles {
         int i = cursor == null ? -1 : cursor.getColumnIndex(column);
         return i < 0 || cursor.isNull(i) ? -1 : cursor.getLong(i);
     }
-    private static String uniqueName(String value, Set<String> used, int limit) throws IOException {
+    private static String uniqueName(String value, Set<String> used, int limit, boolean directory) throws IOException {
         if (limit < 1) throw new IOException("Windows clipboard path too long");
         String base = value == null ? "File" : value.replaceAll("[\\x00-\\x1f<>:\"/\\\\|?*]", "_").replaceAll("[ .]+$", "");
         if (base.isEmpty()) base = "File";
         if (DEVICE.matcher(base).matches()) base = "_" + base;
+        int dot = directory ? -1 : base.lastIndexOf('.');
+        String extension = dot > 0 ? base.substring(dot) : "";
+        if (dot > 0) base = base.substring(0, dot);
         for (int n = 1; n <= MAX_FILES; n++) {
-            String suffix = n == 1 ? "" : " (" + n + ")";
+            String suffix = (n == 1 ? "" : " (" + n + ")") + extension;
             int len = Math.min(base.length(), limit - suffix.length());
             if (len < 1) break;
             if (Character.isHighSurrogate(base.charAt(len - 1))) len--;
-            String name = base.substring(0,len).replaceAll("[ .]+$", "") + suffix;
+            String stem = base.substring(0, len);
+            if (len < base.length()) stem = stem.replaceAll("[ .]+$", "");
+            if (stem.isEmpty()) stem = "_";
+            String name = stem + suffix;
             if (!name.isEmpty() && !DEVICE.matcher(name).matches() && used.add(name.toLowerCase(Locale.ROOT))) return name;
         }
         throw new IOException("Too many duplicate clipboard names");
@@ -189,7 +225,7 @@ final class PhoneClipboardFiles implements ClipboardBridge.LocalFiles {
     private Entry addEntry(Uri uri, String label, String parent, Set<String> used, boolean directory,
                            long size, long modified, int sourceIndex) throws IOException {
         if (entries.size() >= MAX_FILES) throw new IOException("Too many clipboard files");
-        String name = uniqueName(label, used, 259 - parent.length());
+        String name = uniqueName(label, used, 259 - parent.length(), directory);
         Entry entry = new Entry(uri, parent + name, directory, size, modified, sourceIndex);
         entries.add(entry);
         return entry;
@@ -252,6 +288,9 @@ final class PhoneClipboardFiles implements ClipboardBridge.LocalFiles {
         @Override public String name() { return name; }
         @Override public long size() { return size; }
         File cache;
+        InputStream stream;
+        AssetFileDescriptor streamAsset;
+        long cached;
         AssetFileDescriptor pinned;
         Entry(Uri uri, String path, boolean dir, long size, long modified, int sourceIndex) {
             name = path.substring(path.lastIndexOf('\\') + 1);
@@ -266,9 +305,10 @@ final class PhoneClipboardFiles implements ClipboardBridge.LocalFiles {
             return asset;
         }
         private void done(AssetFileDescriptor asset) throws IOException {
-            if (asset != pinned) asset.close();
+            if (asset != pinned && asset != streamAsset) asset.close();
         }
         synchronized void close() {
+            endStream();
             if (pinned != null) {
                 try { pinned.close(); } catch (IOException ignored) {}
                 pinned = null;
@@ -276,7 +316,8 @@ final class PhoneClipboardFiles implements ClipboardBridge.LocalFiles {
             }
             if (cache != null) cache.delete();
         }
-        synchronized long length() throws IOException {
+        synchronized long length(ClipboardBridge.LocalRead request) throws IOException {
+            check(request);
             if (size >= 0) return size;
             if (sourceIndex >= 0) {
                 long length = ByteBuffer.wrap(source.fetch(sourceIndex, true, 0, 8)).order(ByteOrder.LITTLE_ENDIAN).getLong();
@@ -284,31 +325,42 @@ final class PhoneClipboardFiles implements ClipboardBridge.LocalFiles {
                 size = length;
                 return size;
             }
+            if (cache != null) {
+                spool(null, Long.MAX_VALUE, request);
+                return size;
+            }
             AssetFileDescriptor asset = open();
             try {
                 size = asset.getLength();
-                if (size < 0) spool(asset);
+                if (size < 0) spool(asset, Long.MAX_VALUE, request);
             } finally { done(asset); }
             return size;
         }
-        synchronized byte[] range(long offset, int requested) throws IOException {
-            long total = length();
-            if (offset < 0 || offset > total) throw new IOException("Invalid file offset");
-            int length = (int)Math.min(requested, total - offset);
+        synchronized byte[] range(long offset, int requested, ClipboardBridge.LocalRead request) throws IOException {
+            check(request);
+            if (offset < 0 || requested < 0 || offset > Long.MAX_VALUE - requested)
+                throw new IOException("Invalid file offset");
+            if (sourceIndex >= 0) length(request);
+            int length = rangeLength(offset, requested);
             if (length == 0) return new byte[0];
             if (sourceIndex >= 0) {
                 byte[] data = source.fetch(sourceIndex, false, offset, length);
                 if (data.length == 0) throw new EOFException();
                 return data;
             }
-            byte[] bytes = new byte[length];
             if (cache == null) {
                 AssetFileDescriptor asset = open();
                 try {
+                    if (size < 0) size = asset.getLength();
+                    length = rangeLength(offset, requested);
+                    if (length == 0) return new byte[0];
                     if (offset > Long.MAX_VALUE - asset.getStartOffset()) throw new IOException("File offset too large");
                     long position = asset.getStartOffset() + offset;
-                    try {
+                    if (size < 0) spool(asset, offset + length, request);
+                    else try {
+                        byte[] bytes = new byte[length];
                         for (int n = 0; n < length;) {
+                            check(request);
                             int read = Os.pread(asset.getFileDescriptor(), bytes, n, length - n, position + n);
                             if (read <= 0) throw new EOFException();
                             n += read;
@@ -316,34 +368,82 @@ final class PhoneClipboardFiles implements ClipboardBridge.LocalFiles {
                         return bytes;
                     } catch (ErrnoException e) {
                         if (e.errno != OsConstants.ESPIPE && e.errno != OsConstants.EINVAL) throw new IOException(e);
-                        spool(asset);
+                        spool(asset, offset + length, request);
                     }
                 } finally { done(asset); }
-            }
+            } else spool(null, offset + length, request);
+            byte[] bytes = new byte[rangeLength(offset, requested)];
             try (RandomAccessFile file = new RandomAccessFile(cache, "r")) {
                 file.seek(offset);
                 file.readFully(bytes);
             }
             return bytes;
         }
-        // Some cloud providers only offer a forward-only pipe. Spool it once, on demand, for range reads.
-        private void spool(AssetFileDescriptor asset) throws IOException {
-            File tmp = File.createTempFile("range-", ".tmp", spoolDirectory(app));
+        private int rangeLength(long offset, int requested) throws IOException {
+            if (size < 0) return requested;
+            if (offset > size) throw new IOException("Invalid file offset");
+            return (int)Math.min(requested, size - offset);
+        }
+        private void check(ClipboardBridge.LocalRead request) throws IOException {
+            if (request != null && !request.active()) throw new IOException("File request cancelled");
+        }
+        private void endStream() {
+            if (stream == null) return;
+            try { stream.close(); } catch (IOException ignored) {}
+            stream = null;
+            if (streamAsset == pinned) {
+                pinned = null;
+                pinnedFiles.release();
+            }
+            streamAsset = null;
+        }
+        // A forward-only provider cannot seek. Cache only through the requested byte.
+        // Only a size query without any length metadata requires reaching EOF first.
+        private void spool(AssetFileDescriptor asset, long end, ClipboardBridge.LocalRead request) throws IOException {
+            if (cached >= end || size >= 0 && cached >= size) return;
             try {
-                try (InputStream in = asset.createInputStream(); FileOutputStream out = new FileOutputStream(tmp)) {
+                check(request);
+                if (cache == null) {
+                    cache = File.createTempFile("range-", ".tmp", spoolDirectory(app));
+                    stream = asset.createInputStream();
+                    streamAsset = asset;
+                }
+                InputStream in = stream;
+                if (request != null) request.onCancel(() -> interrupts.execute(() -> {
+                    try { in.close(); } catch (IOException ignored) {}
+                }));
+                try (FileOutputStream out = new FileOutputStream(cache, true)) {
                     byte[] buf = new byte[64 * 1024];
-                    int n;
-                    while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                    long room = 0;
+                    while (cached < end) {
+                        check(request);
+                        int wanted = (int)Math.min(end - cached, buf.length);
+                        if (room < wanted) {
+                            room = Math.min(4L * 1024 * 1024, cache.getUsableSpace() - 1024 * 1024);
+                            if (room < wanted) throw new CacheFull();
+                        }
+                        int n = in.read(buf, 0, wanted);
+                        check(request);
+                        if (n < 0) {
+                            if (size >= 0 && cached != size) throw new EOFException();
+                            size = cached;
+                            break;
+                        }
+                        if (n == 0) throw new IOException("Provider returned no bytes");
+                        out.write(buf, 0, n);
+                        cached += n;
+                        room -= n;
+                    }
                 }
-                if (size >= 0 && size != tmp.length()) throw new EOFException();
-                size = tmp.length();
-                cache = tmp;
+                if (cached == size) endStream();
+            } catch (IOException | RuntimeException error) {
+                endStream();
+                if (cache != null) cache.delete();
+                cache = null;
+                cached = 0;
+                throw error;
             } finally {
-                if (cache == null) tmp.delete();
-                if (pinned == asset) {
-                    pinned = null;
-                    pinnedFiles.release();
-                }
+                if (request != null) request.onCancel(null);
             }
         }
     }

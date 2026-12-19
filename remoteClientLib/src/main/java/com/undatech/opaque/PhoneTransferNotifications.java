@@ -34,6 +34,8 @@ final class PhoneTransferNotifications implements ClipboardBridge.PhoneProgress 
     private boolean scheduled;
     private String channel;
 
+    String computer() { return computer; }
+
     PhoneTransferNotifications(Context context, String computer) {
         app = context.getApplicationContext();
         this.computer = computer == null || computer.trim().isEmpty() ? app.getString(R.string.clipboard_computer) : computer;

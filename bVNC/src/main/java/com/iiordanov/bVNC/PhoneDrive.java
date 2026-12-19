@@ -15,7 +15,7 @@ import org.json.JSONArray;
 
 /** The full-storage grant belongs to a saved computer and its connection route. */
 public final class PhoneDrive {
-    private static final String PROFILES = "phone_drives";
+    static final String PROFILES = "phone_drives";
     private static final String PERMISSION_OFFERED = "permission_offered";
     private PhoneDrive() {}
 

@@ -408,9 +408,12 @@ public abstract class MainConfiguration extends AppCompatActivity {
         if (selected != null) {
             updateSelectedFromView();
             selected.saveAndWriteRecent(isEditingDefaultConnectionTemplate(), this);
+            onConnectionSaved();
         }
         finish();
     }
+
+    protected void onConnectionSaved() {}
 
     public void arriveOnPage() {
         Log.d(TAG, "arriveOnPage called");
@@ -623,6 +626,7 @@ public abstract class MainConfiguration extends AppCompatActivity {
         updateSelectedFromView();
         selected.set_Id(0);
         selected.saveAndWriteRecent(false, this);
+        onConnectionSaved();
         arriveOnPage();
         finish();
     }

@@ -70,10 +70,10 @@ public final class DesktopKeyboardView extends LinearLayout {
         rowHeightDp = new DesktopControlProfile.Screen(getContext(), screenProfile).rowHeight;
     }
     public void setScreenProfile(String profile) {
-        if (screenProfile.equals(profile)) return;
+        int previous = rowHeightDp;
         screenProfile = profile;
         loadRowHeight();
-        requestLayout();
+        if (rowHeightDp != previous) requestLayout();
     }
     public void setRowHeightDp(int height) {
         rowHeightDp = Math.max(32, Math.min(84, height));

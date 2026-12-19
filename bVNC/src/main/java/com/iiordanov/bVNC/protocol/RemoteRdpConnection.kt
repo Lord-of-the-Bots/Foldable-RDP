@@ -26,6 +26,7 @@ class RemoteRdpConnection(
     private val tag: String = "RemoteRdpConnection"
     @Volatile private var rdpComm: RdpCommunicator? = null
     private var sessionBinding = RdpSessionService.Binding()
+    private var closed = false
 
     /**
      * Initializes an RDP connection.
@@ -177,6 +178,7 @@ class RemoteRdpConnection(
     }
 
     @Synchronized override fun initializeConnection() {
+        closed = false
         super.initializeConnection()
         val transport: RdpCommunicator
         try {
@@ -215,6 +217,8 @@ class RemoteRdpConnection(
     }
 
     @Synchronized override fun closeConnection() {
+        if (closed) return
+        closed = true
         try {
             super.closeConnection()
         } finally {

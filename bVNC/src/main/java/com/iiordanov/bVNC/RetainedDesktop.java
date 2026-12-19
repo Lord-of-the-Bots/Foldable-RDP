@@ -16,6 +16,7 @@ final class RetainedDesktop {
     final int task;
     final Connection profile;
     final SessionJournal journal;
+    final int keyboardMode;
     final Context app;
     RemoteRdpConnection.Retained held;
     private java.lang.ref.WeakReference<RemoteCanvasActivity> returning;
@@ -27,6 +28,7 @@ final class RetainedDesktop {
     private RetainedDesktop(RemoteCanvasActivity window, SessionJournal journal) {
         task = window.getTaskId();
         profile = window.getConnection();
+        keyboardMode = window.keyboardModeToRestore();
         app = window.getApplicationContext();
         this.journal = journal;
     }

@@ -71,6 +71,7 @@ import com.iiordanov.bVNC.dialogs.DefaultSettingsBottomSheet;
 import com.iiordanov.bVNC.dialogs.DiscoveryBottomSheet;
 import com.iiordanov.bVNC.dialogs.GetTextFragment;
 import com.iiordanov.bVNC.dialogs.ImportExportDialog;
+import com.iiordanov.bVNC.FoldBackup;
 import com.iiordanov.bVNC.dialogs.IntroTextDialog;
 import com.iiordanov.bVNC.dialogs.MorpheuslyBottomSheet;
 import com.iiordanov.bVNC.dialogs.NetworkDiscovery;
@@ -108,6 +109,22 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
         }
     };
     private EditText search;
+    private String foldQuery = "";
+
+    private void updateSearchState() {
+        if (!Utils.isFoldable(this)) return;
+        boolean filtering = !foldQuery.trim().isEmpty();
+        ((TextView) findViewById(R.id.foldEmptyTitle)).setText(filtering
+                ? R.string.fold_no_matches : R.string.no_connections_title);
+        findViewById(R.id.foldEmptyHint).setVisibility(filtering ? View.GONE : View.VISIBLE);
+        findViewById(R.id.foldEmptyIcon).setVisibility(filtering ? View.GONE : View.VISIBLE);
+    }
+
+    private String[] searchTerms() {
+        String value = search == null ? foldQuery : search.getText().toString();
+        return value.trim().isEmpty() ? new String[0] :
+                value.trim().toLowerCase(java.util.Locale.ROOT).split("\\s+");
+    }
     private boolean togglingMasterPassword = false;
     private View addNewConnection = null;
     private AppCompatImageButton popUpMenuButton = null;
@@ -135,6 +152,7 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
     private final RateOrShareFragment rateOrShareFragment = new RateOrShareFragment();
     private boolean showMasterPasswordDialog = true;
     private boolean workspaceUnlock;
+    private FoldBackup backup;
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
@@ -188,6 +206,17 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
             });
         }
         database = ((App) getApplication()).getDatabase();
+        if (Utils.isFoldable(this)) {
+            backup = new androidx.lifecycle.ViewModelProvider(this).get(FoldBackup.class);
+            backup.result.observe(this, message -> {
+                if (message == null) return;
+                backup.consume();
+                if (gridView.getAdapter() != null && !getPassword.isAdded() && !getNewPassword.isAdded()) {
+                    loadSavedConnections();
+                }
+                Snackbar.make(gridView, message, Snackbar.LENGTH_LONG).setTextMaxLines(5).show();
+            });
+        }
         if (getPassword == null) {
             getPassword = GetTextFragment.newInstance(GetTextFragment.DIALOG_ID_GET_MASTER_PASSWORD,
                     getString(R.string.master_password_verify), this,
@@ -225,11 +254,12 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
         LabeledImageApapter labeledImageApapter = new LabeledImageApapter(
                 ConnectionGridActivity.this,
                 sortConnections(getConnectionLoader(this).loadConnectionsById()),
-                search == null ? new String[0] : search.getText().toString().toLowerCase().split(" "),
+                searchTerms(),
                 Utils.isFoldable(this) ? Math.max(1, getResources().getConfiguration().screenWidthDp / 300) : 2);
-        boolean hadSortableList = gridView.getCount() > 1;
+        boolean hadSortableList = gridView.getAdapter() instanceof LabeledImageApapter old && old.totalCount() > 1;
         gridView.setAdapter(labeledImageApapter);
-        if (Utils.isFoldable(this) && hadSortableList != (gridView.getCount() > 1)) invalidateOptionsMenu();
+        updateSearchState();
+        if (Utils.isFoldable(this) && hadSortableList != (labeledImageApapter.totalCount() > 1)) invalidateOptionsMenu();
         gridView.setNumColumns(labeledImageApapter.getNumCols());
     }
 
@@ -286,7 +316,10 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
         if (info.lowMemory)
             System.gc();
 
-        if (Utils.isFoldable(this) && com.iiordanov.bVNC.DesktopSessions.resumeSaved(this, selected.getId())) return;
+        if (Utils.isFoldable(this)) {
+            DesktopWorkspace.userSelectedDesktop();
+            if (com.iiordanov.bVNC.DesktopSessions.resumeSaved(this, selected.getId())) return;
+        }
         Intent intent = new IntentHelper().getIntent(selected, appContext, this);
         try {
             if (Utils.isFoldable(this) && intent.getComponent() != null) {
@@ -599,7 +632,33 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
         MenuInflater inflater = getMenuInflater();
         inflater.inflate(Utils.isFoldable(this) ? R.menu.fold_grid_actions : R.menu.grid_view_activity_actions, menu);
         MenuItem sort = menu.findItem(R.id.foldSort);
-        if (sort != null) sort.setIcon(sortIcon()).setVisible(gridView.getCount() > 1);
+        boolean multiple = gridView.getAdapter() instanceof LabeledImageApapter current && current.totalCount() > 1;
+        if (sort != null) sort.setIcon(sortIcon()).setVisible(multiple);
+        MenuItem find = menu.findItem(R.id.foldSearch);
+        if (find != null && find.getActionView() instanceof androidx.appcompat.widget.SearchView bar) {
+            find.setVisible(multiple || !foldQuery.isEmpty());
+            bar.setQueryHint(getString(R.string.fold_search_hint));
+            bar.setOnQueryTextListener(new androidx.appcompat.widget.SearchView.OnQueryTextListener() {
+                public boolean onQueryTextSubmit(String query) {
+                    bar.clearFocus();
+                    return true;
+                }
+                public boolean onQueryTextChange(String query) {
+                    foldQuery = query;
+                    updateSearchState();
+                    if (gridView.getAdapter() instanceof LabeledImageApapter adapter) {
+                        adapter.setFilter(searchTerms());
+                        gridView.setSelection(0);
+                    }
+                    return true;
+                }
+            });
+            if (!foldQuery.isEmpty()) {
+                String original = foldQuery;
+                find.expandActionView();
+                bar.setQuery(original, false);
+            }
+        }
         MenuItem actionMasterPassword = menu.findItem(R.id.actionMasterPassword);
         actionMasterPassword.setChecked(Utils.querySharedPreferenceBoolean(this, Constants.masterPasswordEnabledTag));
         // The Morpheusly icon is multicolour; suppress AppCompat's default
@@ -624,6 +683,19 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
         Log.i(TAG, "onActivityResult");
 
         super.onActivityResult(requestCode, resultCode, data);
+        if (backup != null && (requestCode == RemoteClientLibConstants.IMPORT_SETTINGS_REQUEST_CODE
+                || requestCode == RemoteClientLibConstants.EXPORT_SETTINGS_REQUEST_CODE)) {
+            if (resultCode != Activity.RESULT_OK) return;
+            boolean importing = requestCode == RemoteClientLibConstants.IMPORT_SETTINGS_REQUEST_CODE;
+            if (data == null || data.getData() == null) {
+                Snackbar.make(gridView, importing ? R.string.fold_backup_import_failed
+                        : R.string.fold_backup_export_failed, Snackbar.LENGTH_LONG).show();
+                return;
+            }
+            backup.start(data.getData(), importing);
+            Snackbar.make(gridView, R.string.fold_backup_working, Snackbar.LENGTH_SHORT).show();
+            return;
+        }
         switch (requestCode) {
             case LAUNCH_CONNECTION_REQUEST_CODE:
                 Log.i(TAG, "onActivityResult LAUNCH_CONNECTION_REQUEST_CODE");
@@ -726,7 +798,32 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
 
     public void importExportSettings(MenuItem menuItem) {
         Log.i(TAG, "importExportSettings");
+        if (backup != null) {
+            if (backup.busy()) {
+                Snackbar.make(gridView, R.string.fold_backup_working, Snackbar.LENGTH_SHORT).show();
+                return;
+            }
+            new AlertDialog.Builder(this).setTitle(R.string.import_export_settings)
+                    .setMessage(R.string.fold_backup_scope)
+                    .setPositiveButton(R.string.export_settings, (dialog, which) -> chooseBackup(false))
+                    .setNegativeButton(R.string.import_settings, (dialog, which) -> chooseBackup(true))
+                    .show();
+            return;
+        }
         showDialog(R.layout.importexport);
+    }
+
+    private void chooseBackup(boolean importing) {
+        Intent pick = new Intent(importing ? Intent.ACTION_OPEN_DOCUMENT : Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType(importing ? "*/*" : "application/xml");
+        if (!importing) pick.putExtra(Intent.EXTRA_TITLE, "Foldable-RDP.xml");
+        try {
+            startActivityForResult(pick, importing ? RemoteClientLibConstants.IMPORT_SETTINGS_REQUEST_CODE
+                    : RemoteClientLibConstants.EXPORT_SETTINGS_REQUEST_CODE);
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            Snackbar.make(gridView, importing ? R.string.fold_backup_import_failed
+                    : R.string.fold_backup_export_failed, Snackbar.LENGTH_LONG).show();
+        }
     }
 
     public void onTextObtained(String dialogId, String[] obtainedStrings, boolean wasCancelled, boolean keep) {

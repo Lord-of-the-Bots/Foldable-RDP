@@ -6,13 +6,15 @@ final class DesktopReconnect {
     private static final long WINDOW_MS = 120000;
     private int attempts;
     private long deadline;
-    private long nextAttempt;
+    private long stableAt;
+    private Object candidate;
     boolean waiting;
     private boolean deferred;
 
     void connected(long now) {
         attempts = 0;
         deadline = 0;
+        candidate = null;
         waiting = false;
         deferred = false;
     }
@@ -20,6 +22,7 @@ final class DesktopReconnect {
     void deferNetworkLoss() {
         waiting = true;
         deferred = true;
+        candidate = null;
     }
 
     void backgrounded() {
@@ -31,7 +34,6 @@ final class DesktopReconnect {
         if (!deferred) return false;
         deferred = false;
         deadline = now + WINDOW_MS;
-        nextAttempt = now;
         return true;
     }
 
@@ -39,7 +41,7 @@ final class DesktopReconnect {
         if (waiting) return deferred || !expired(now);
         if (deadline == 0) deadline = now + WINDOW_MS;
         if (expired(now)) return false;
-        nextAttempt = now + NETWORK_SETTLE_MS;
+        candidate = null;
         waiting = true;
         return true;
     }
@@ -48,13 +50,23 @@ final class DesktopReconnect {
         return attempts >= maxAttempts() || now >= deadline;
     }
 
-    long delay(long now) {
-        return Math.max(0, Math.min(deadline, nextAttempt) - now);
+    /** Spend the single attempt only after the same usable network survives a handover. */
+    boolean tryStart(long now, Object network) {
+        if (!waiting || deferred || expired(now)) return false;
+        if (network == null || !network.equals(candidate)) {
+            candidate = network;
+            stableAt = now + NETWORK_SETTLE_MS;
+            return false;
+        }
+        if (now < stableAt) return false;
+        waiting = false;
+        candidate = null;
+        attempts++;
+        return true;
     }
 
-    void startAttempt() {
-        waiting = false;
-        attempts++;
+    long delay(long now) {
+        return Math.max(0, Math.min(deadline, stableAt) - now);
     }
 
     int attemptNumber() {

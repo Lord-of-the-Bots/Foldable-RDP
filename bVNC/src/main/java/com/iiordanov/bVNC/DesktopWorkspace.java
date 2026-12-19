@@ -253,6 +253,14 @@ public final class DesktopWorkspace {
 
     static boolean restoring(int task) { return replacing != NONE || pending.contains(task) || destination == task; }
 
+    /** The user's next choice takes precedence over a queued return to another task. */
+    public static void userSelectedDesktop() {
+        if (destination == NONE && replacing == NONE) return;
+        destination = replacing = NONE;
+        pending.clear();
+        resumeGeneration++;
+    }
+
     static void registered(Activity desktop, long profile) {
         int id = desktop.getTaskId();
         if (replacing != NONE && Long.valueOf(profile).equals(desktops.get(replacing))) {
@@ -416,7 +424,10 @@ public final class DesktopWorkspace {
             desktops.remove(id);
         }
         if (current != destination) {
-            if (restoreTask(activity, windows, destination)) {
+            Window target = windows.get(destination);
+            // The Computers window has no saved profile and must never start an RDP login.
+            if (target != null && !target.desktop ? target.bringForward(activity)
+                    : restoreTask(activity, windows, destination)) {
                 retryIfStillVisible(activity, generation, destination, true);
                 return;
             }

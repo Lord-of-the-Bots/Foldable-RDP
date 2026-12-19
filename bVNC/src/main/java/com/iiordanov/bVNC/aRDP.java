@@ -105,12 +105,17 @@ public class aRDP extends MainConfiguration {
                 if (phoneDrive.isChecked() && !PhoneDrive.permitted()) {
                     PhoneDrive.openPermissionSettings(this, PHONE_DRIVE_REQUEST);
                 }
+                updatePhoneDriveLabel();
             });
         }
     }
 
-    @Override protected void saveConnectionAndCloseLayout() {
-        super.saveConnectionAndCloseLayout();
+    private void updatePhoneDriveLabel() {
+        phoneDrive.setText(phoneDrive.isChecked() && !PhoneDrive.permitted()
+                ? R.string.fold_drive_needs_permission : R.string.fold_phone_drive);
+    }
+
+    @Override protected void onConnectionSaved() {
         if (driveDraft != null && selected != null) PhoneDrive.save(this, selected, phoneDrive.isChecked());
     }
 
@@ -276,6 +281,7 @@ public class aRDP extends MainConfiguration {
         checkboxRedirectSdCard.setChecked(selected.getRedirectSdCard());
         if (driveDraft != null) {
             phoneDrive.setChecked(driveDraft.phoneDrive != null ? driveDraft.phoneDrive : PhoneDrive.selectedInEditor(this, selected));
+            updatePhoneDriveLabel();
             ((View) checkboxRedirectSdCard.getParent()).setVisibility(selected.getRedirectSdCard() ? View.VISIBLE : View.GONE);
         }
         checkboxRemoteFx.setChecked(selected.getRemoteFx());

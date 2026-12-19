@@ -4,6 +4,7 @@ import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.io.IOException;
 import java.util.ArrayDeque;
+import java.util.BitSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -22,6 +23,8 @@ final class ClipboardBridge {
     private static final int TEXT = 1, UNICODE = 13;
     private static final int SIZE = 1, RANGE = 2;
     private static final long HANDOFF_MS = 5000, RESPONSE_MS = 30000;
+    private static final long GROUP_IDLE_MS = 120000;
+    private static final int MAX_PHONE_GROUPS = 4;
     private static final int MAX_PENDING = 256;
     private static final int MAX_CACHED_TEXT = 4 * 1024 * 1024;
     private static final String DESCRIPTORS = "FileGroupDescriptorW", CONTENTS = "FileContents", EFFECT = "Preferred DropEffect";
@@ -39,6 +42,8 @@ final class ClipboardBridge {
         default boolean acceptsDocuments() { return false; }
         default void phoneDocuments(long revision, byte[] descriptors) {}
         default PhoneProgress phoneProgress() { return null; }
+        default void clipboardStalled() {}
+        default void fileReadTimedOut() {}
     }
 
     interface Result { void finish(byte[] data); }
@@ -59,6 +64,9 @@ final class ClipboardBridge {
     interface LocalFiles {
         void describe(Result result);
         void read(int index, boolean size, long offset, int length, Result result);
+        default void read(int index, boolean size, long offset, int length, LocalRead request, Result result) {
+            read(index, size, offset, length, result);
+        }
         void retain();
         void release();
         default RemoteFiles sourceFiles() { return null; }
@@ -68,7 +76,8 @@ final class ClipboardBridge {
     static final class Peer {
         final Wire wire;
         volatile boolean canCopy, canPaste;
-        boolean ready, closed;
+        boolean ready, closed, stalled;
+        long fileActivityUntil;
         int capabilities, nextId;
         Offer owned, advertised;
         long pendingAcks, initialListUntil, handoffUntil;
@@ -128,8 +137,20 @@ final class ClipboardBridge {
         }
     }
 
-    private static final class LocalRead {
+    static final class LocalRead {
         final long deadline = now() + RESPONSE_MS;
+        private volatile boolean cancelled;
+        private Runnable interrupt;
+        synchronized void onCancel(Runnable action) {
+            interrupt = action;
+            if (cancelled && action != null) action.run();
+        }
+        synchronized void cancel() {
+            cancelled = true;
+            if (interrupt != null) interrupt.run();
+            interrupt = null;
+        }
+        boolean active() { return !cancelled && now() < deadline; }
         final PhoneProgress progress;
         final Object group;
         final int index;
@@ -173,11 +194,22 @@ final class ClipboardBridge {
     }
 
     private final Set<Peer> peers = new HashSet<>();
+    private final LinkedHashMap<Long, RemoteFiles> phoneGroups = new LinkedHashMap<>(4, .75f, true);
     private Peer focused, recent, copying;
     private boolean firstListAfterFocus;
     private Offer current;
     private long revision, recentRevision, recentUntil, copyUntil;
     private static long now() { return TimeUnit.NANOSECONDS.toMillis(System.nanoTime()); }
+
+    // Include the gaps between file chunks. Neither notification delivery nor a format
+    // announcement alone says whether a file is being copied.
+    synchronized boolean hasActiveTransfers() {
+        long time = now();
+        for (Peer p : peers) {
+            if (p.fileActivityUntil > time || !p.localReads.isEmpty() || !p.transfers.isEmpty()) return true;
+        }
+        return false;
+    }
 
     synchronized void focus(Peer p, boolean active) {
         focus(p, active, false, null);
@@ -235,7 +267,10 @@ final class ClipboardBridge {
             while (!p.reads.isEmpty()) p.reads.removeFirst().finish(null);
         }
         if (!paste) {
-            for (int stream : p.localReads.keySet()) p.wire.fileResult(stream, null);
+            for (Map.Entry<Integer, LocalRead> read : p.localReads.entrySet()) {
+                read.getValue().cancel();
+                p.wire.fileResult(read.getKey(), null);
+            }
             p.localReads.clear();
             if (current != null && current.local != null) {
                 boolean shared = false;
@@ -263,6 +298,7 @@ final class ClipboardBridge {
             if ((!copy && other.advertised != null && other.advertised.dependsOn(p)) || (!paste && other == p))
                 publishTo(other, false);
         }
+        if (!copy) expireGroups(now());
         publishTo(focused, false);
         notifyAll();
     }
@@ -426,8 +462,14 @@ final class ClipboardBridge {
 
     synchronized boolean hasDocuments(long version) {
         if (isCurrent(version)) return true;
+        if (hasPhoneGroup(version)) return true;
         RemoteFiles backing = current == null ? null : current.backing();
         return backing != null && backing.origin.revision == version && backing.available();
+    }
+
+    synchronized boolean hasPhoneGroup(long version) {
+        RemoteFiles files = phoneGroups.get(version);
+        return files != null && files.available() && files.retainUntil > now();
     }
 
     synchronized void phoneChanged(Peer p, String text) {
@@ -446,6 +488,9 @@ final class ClipboardBridge {
     private void replaceCurrent(Offer next) {
         if (current != null && current.local != null) {
             for (Peer peer : peers) {
+                for (LocalRead read : peer.localReads.values()) {
+                    if (read.group == current) read.cancel();
+                }
                 PhoneProgress progress = peer.wire.phoneProgress();
                 if (progress != null) progress.endGroup(current);
             }
@@ -557,6 +602,7 @@ final class ClipboardBridge {
         Read read = source.reading;
         if (read == null) return;
         source.reading = null;
+        source.stalled = false;
         Offer offer = read.offer;
         if (read.finished || source.owned != offer || read.reply != null && read.reply.peer.advertised != offer) data = null;
         if (data != null && DESCRIPTORS.equals(offer.formats.get(read.id))) {
@@ -684,12 +730,14 @@ final class ClipboardBridge {
             p.localReads.put(stream, ticket);
             if (track)
                 progress.range(group, index, phoneFile.name(), false, phoneFile.size(), offset, 0);
-            offer.local.read(index, flags == SIZE, offset, count, bytes -> {
+            offer.local.read(index, flags == SIZE, offset, count, ticket, bytes -> {
                 synchronized (ClipboardBridge.this) {
                     if (p.localReads.get(stream) != ticket) return;
                     p.localReads.remove(stream);
                     boolean readable = offer.backing() == null || offer.backing().available();
-                    byte[] result = readable && p.canPaste && (lock != null || current == offer) ? bytes : null;
+                    if (!ticket.cancelled && !ticket.active()) p.wire.fileReadTimedOut();
+                    byte[] result = ticket.active() && readable && p.canPaste && (lock != null || current == offer) ? bytes : null;
+                    if (result != null) p.fileActivityUntil = now() + HANDOFF_MS;
                     if (p.ready) p.wire.fileResult(stream, result);
                     if (track && p.ready && (lock == null ? current == offer : p.locks.get(key) == lock)) {
                         if (result == null || result.length == 0) progress.endFile(group, index);
@@ -716,6 +764,7 @@ final class ClipboardBridge {
         if (transfer == null || !transfer.to.ready) return;
         if (!transfer.locked && source.owned != transfer.offer || data != null && (data.length > transfer.count
                 || transfer.flags == SIZE && data.length != 8)) data = null;
+        if (data != null) source.fileActivityUntil = now() + HANDOFF_MS;
         transfer.to.wire.fileResult(transfer.stream, data);
     }
 
@@ -752,12 +801,52 @@ final class ClipboardBridge {
     }
 
     synchronized RemoteFile openRemoteFile(long version, int index) throws IOException {
-        RemoteFiles files = openRemoteFiles(version);
+        expireGroups(now());
+        RemoteFiles files = phoneGroups.get(version);
+        if (files != null) files.references++;
+        else files = openRemoteFiles(version);
         if (index < 0 || index >= files.origin.fileCount) {
             files.close();
             throw new IOException("Clipboard file is unavailable");
         }
+        // A file manager may close one stream before opening the next. Keep a separate
+        // reference for the whole selection, tied to the original lock, never to the new copy.
+        if (files.remaining == null && files.origin.fileCount > 1 && files.origin.descriptors != null) {
+            BitSet pending = new BitSet(files.origin.fileCount);
+            byte[] data = files.origin.descriptors;
+            for (int i = 0; i < files.origin.fileCount; i++) {
+                int at = 4 + i * FILE_DESCRIPTOR_SIZE;
+                if ((data[at] & 4) != 0 && (data[at + 36] & 16) != 0) continue;
+                // Empty documents need metadata only. They never issue a range request.
+                if ((data[at] & 0x40) != 0) {
+                    int size = 0;
+                    for (int j = 64; j < 72; j++) size |= data[at + j];
+                    if (size == 0) continue;
+                }
+                pending.set(i);
+            }
+            if (pending.cardinality() > 1) {
+                if (phoneGroups.size() >= MAX_PHONE_GROUPS) {
+                    Long oldest = phoneGroups.keySet().iterator().next();
+                    phoneGroups.remove(oldest).close();
+                }
+                files.remaining = pending;
+                files.references++;
+                phoneGroups.put(version, files);
+            }
+        }
+        files.retainUntil = now() + GROUP_IDLE_MS;
         return new RemoteFile(files, index);
+    }
+
+    private void expireGroups(long time) {
+        Iterator<RemoteFiles> groups = phoneGroups.values().iterator();
+        while (groups.hasNext()) {
+            RemoteFiles files = groups.next();
+            if (files.available() && files.retainUntil > time) continue;
+            groups.remove();
+            files.close();
+        }
     }
 
     static final class LargeFileUnavailable extends IOException {
@@ -773,10 +862,14 @@ final class ClipboardBridge {
         private final int index;
         private volatile boolean closed;
         private String phoneName;
+        private long prefix;
         RemoteFile(RemoteFiles files, int index) { this.files = files; this.index = index; }
         void observePhoneReads(String name) { phoneName = name; }
         synchronized void reportPhoneRange(long total, long offset, int bytes) {
-            if (!closed && phoneName != null) files.reportToPhone(this, index, phoneName, total, offset, bytes);
+            if (closed || phoneName == null) return;
+            if (offset <= prefix) prefix = Math.max(prefix, offset + bytes);
+            files.reportToPhone(this, index, phoneName, total, offset, bytes);
+            if (total >= 0 && prefix >= total) files.completed(index);
         }
         void stopPhoneProgress() {
             PhoneProgress progress = files.origin.source.wire.phoneProgress();
@@ -802,14 +895,28 @@ final class ClipboardBridge {
         private final Offer origin;
         private final Peer reader = new Peer(this, false, true);
         private int references = 1;
+        private BitSet remaining;
+        private long retainUntil;
         private final AtomicInteger streams = new AtomicInteger();
         private final Map<Integer, Result> waiting = new ConcurrentHashMap<>();
         private boolean preferUnlocked;
         RemoteFiles(Offer origin) { this.origin = origin; }
         private void reportToPhone(RemoteFile handle, int index, String name, long total, long offset, int bytes) {
             synchronized (ClipboardBridge.this) {
+                retainUntil = now() + GROUP_IDLE_MS;
                 PhoneProgress progress = origin.source.wire.phoneProgress();
                 if (progress != null && available()) progress.range(handle, index, name, true, total, offset, bytes);
+            }
+        }
+        private void completed(int index) {
+            synchronized (ClipboardBridge.this) {
+                if (remaining == null || phoneGroups.get(origin.revision) != this) return;
+                remaining.clear(index);
+                if (remaining.isEmpty()) {
+                    phoneGroups.remove(origin.revision);
+                    remaining = null;
+                    close();
+                }
             }
         }
         private boolean available() {
@@ -917,7 +1024,10 @@ final class ClipboardBridge {
         if (recent == p) recent = null;
         if (copying == p) copying = null;
         p.pendingAcks = 0;
+        p.fileActivityUntil = 0;
+        p.stalled = false;
         p.replies.clear();
+        for (LocalRead read : p.localReads.values()) read.cancel();
         p.localReads.clear();
         if (p.reading != null) { p.reading.finish(null); p.reading = null; }
         for (Read read : p.reads) read.finish(null);
@@ -943,6 +1053,7 @@ final class ClipboardBridge {
             if (other.advertised != null && other.advertised.dependsOn(p)) other.advertised = null;
         }
         if (current != null && current.dependsOn(p)) sourceLost(current);
+        if (!(p.wire instanceof RemoteFiles)) expireGroups(now());
         if (closed && peers.isEmpty() && focused == null) replaceCurrent(null);
         p.advertised = p.owned = null;
         notifyAll();
@@ -951,9 +1062,16 @@ final class ClipboardBridge {
     synchronized void expire() { expire(now()); }
 
     synchronized void expire(long time) {
+        expireGroups(time);
         for (Peer p : peers) {
             // Keep the expired in-flight slot until its untagged response arrives or this channel closes.
-            if (p.reading != null && time >= p.reading.deadline) p.reading.finish(null);
+            if (!p.stalled && p.reading != null && time >= p.reading.deadline) {
+                p.stalled = true;
+                p.reading.finish(null);
+                // Other destinations retain their own deadlines. A late reply can
+                // unblock them, but its data must never satisfy a newer request.
+                if (p.canCopy) p.wire.clipboardStalled();
+            }
             // A queued read for the latest Android copy starts its timeout only once sent.
             // A late untagged reply must be drained before sending the next request.
             discardObsoleteReads(p, time);
@@ -963,6 +1081,8 @@ final class ClipboardBridge {
                 Map.Entry<Integer, LocalRead> read = local.next();
                 LocalRead ticket = read.getValue();
                 if (time >= ticket.deadline) {
+                    if (!ticket.cancelled) p.wire.fileReadTimedOut();
+                    ticket.cancel();
                     p.wire.fileResult(read.getKey(), null);
                     if (ticket.progress != null) ticket.progress.endFile(ticket.group, ticket.index);
                     local.remove();
@@ -977,7 +1097,8 @@ final class ClipboardBridge {
     }
 
     synchronized boolean hasRequests() {
-        for (Peer p : peers) if (p.reading != null && !p.reading.finished || !p.transfers.isEmpty()
+        if (!phoneGroups.isEmpty()) return true;
+        for (Peer p : peers) if (p.reading != null && !p.stalled || !p.transfers.isEmpty()
                 || !p.replies.isEmpty() || !p.localReads.isEmpty())
             return true;
         return false;
