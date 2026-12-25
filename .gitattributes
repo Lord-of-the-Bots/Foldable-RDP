@@ -2,4 +2,5 @@
 *.bat text eol=crlf
 gradlew text eol=lf
 *.sh text eol=lf
+*.patch text eol=lf
 bVNC/src/main/res/values*/** merge=union

@@ -59,6 +59,17 @@ def prepareJava = tasks.register('prepareFreeRdpJava') {
                     java.util.regex.Matcher.quoteReplacement(entry + ''' {
         EventListener listener = GlobalApp.eventsFor(inst, LibFreeRDP.listener);'''))
         }
+        // The native connection thread pauses before each same-session recovery attempt.
+        source = source.replace('private static void OnPreConnect(long inst)', '''public interface RecoveryListener {
+        boolean waitForRecovery(long instance);
+    }
+    private static volatile RecoveryListener recoveryListener;
+    public static void setRecoveryListener(RecoveryListener listener) { recoveryListener = listener; }
+    private static boolean OnRecovery(long instance) {
+        RecoveryListener listener = recoveryListener;
+        return listener != null && listener.waitForRecovery(instance);
+    }
+    private static void OnPreConnect(long inst)''')
         // Release superseded transports after the final callback clears the native connection flag.
         source = source.replace('public static void freeInstance(long inst)', '''private static final java.util.Set<Long> pendingRelease =
             java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<Long, Boolean>());

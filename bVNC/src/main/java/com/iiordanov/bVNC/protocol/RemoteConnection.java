@@ -124,7 +124,7 @@ abstract public class RemoteConnection implements PointerInputHandler, KeyInputH
         pd.setMessage(context.getString(R.string.info_progress_dialog_establishing));
         pd.setIndeterminate(true);
         pd.setCanceledOnTouchOutside(Utils.isFoldable(context));
-        pd.show();
+        if (!Utils.isFoldable(context)) pd.show();
         this.isLocalToRemoteClipboardIntegrationEnabled = Utils.querySharedPreferenceBoolean(context, Constants.localToRemoteClipboardIntegration, true);
         this.isRemoteToLocalClipboardIntegrationEnabled = Utils.querySharedPreferenceBoolean(context, Constants.remoteToLocalClipboardIntegration, true);
     }

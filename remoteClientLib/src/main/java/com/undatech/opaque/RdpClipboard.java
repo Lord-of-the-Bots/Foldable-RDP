@@ -262,6 +262,8 @@ final class RdpClipboard implements ClipboardBridge.Wire, ClipboardManager.OnPri
 
     void localText(String text) { bridge.phoneChanged(peer, text); }
 
+    void resetModifiers() { modifiers = 0; }
+
     void beforeKey(int virtualKey, boolean down) {
         // This runs on the same ordered worker that delivers physical and on-screen Windows keys.
         int key = virtualKey & 0xff;

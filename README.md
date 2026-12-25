@@ -26,7 +26,11 @@ If opening the keyboard would hide the pointer, the desktop moves up to keep it 
 
 ## Multiple computers
 
-Several computers can stay connected at once. Switching to another desktop keeps the other sessions open. The client keeps idle sessions connected as long as Android and the host allow. If a connection drops while idle or after a network change, the client tries to reconnect.
+Several computers can stay connected at once. Switching to another desktop keeps the other sessions open. The client keeps idle sessions connected as long as Android and the host allow. You can set separate background time limits for Wi-Fi and mobile data.
+
+After a network interruption, only the desktop you return to tries to resume. On supported direct TLS connections, the client waits for the network or required VPN and makes up to four attempts, five seconds apart. A single panel shows the progress and lets you cancel.
+
+If Windows reports that another connection replaced yours, the Computers screen shows the reason. Connections using Network Level Authentication (NLA) or an RD Gateway require a manual sign-in after a disconnection. The client also asks before signing in again if Android has stopped the app and the original session can no longer be verified.
 
 ## Files and copying
 

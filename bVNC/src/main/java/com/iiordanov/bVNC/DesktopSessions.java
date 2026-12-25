@@ -5,6 +5,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.database.DataSetObservable;
 import com.undatech.opaque.Connection;
+import com.undatech.opaque.RdpCommunicator;
+import com.undatech.remoteClientUi.R;
 import java.util.LinkedHashMap;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -13,7 +15,8 @@ import java.util.Set;
 /** Accessed on the UI thread. Each desktop lives in a separate Android document task. */
 public final class DesktopSessions {
     private static final LinkedHashMap<RemoteCanvasActivity, String> open = new LinkedHashMap<>();
-    private static final java.util.Map<String, CharSequence> failures = new java.util.HashMap<>();
+    private record Failure(int badge, CharSequence reason) {}
+    private static final java.util.Map<String, Failure> failures = new java.util.HashMap<>();
     public static final DataSetObservable changes = new DataSetObservable();
 
     private DesktopSessions() {}
@@ -33,7 +36,9 @@ public final class DesktopSessions {
         String id = open.get(activity);
         if (id == null || id.isEmpty() || id.equals("0")) return false;
         open.remove(activity);
-        failures.put(id, reason);
+        int detail = activity.getRemoteConnection().getRfbConn() instanceof RdpCommunicator rdp
+                ? SessionJournal.serverReason(rdp.getErrorCodesBeforeStop()) : 0;
+        if (!failures.containsKey(id)) failures.put(id, new Failure(failureBadge(detail), reason));
         changes.notifyChanged();
         return true;
     }
@@ -53,18 +58,6 @@ public final class DesktopSessions {
         }
         if (!closed.isEmpty()) changes.notifyChanged();
         return closed;
-    }
-
-    static void activated(RemoteCanvasActivity activity) {
-        if (open.containsKey(activity)) open.put(activity, open.remove(activity));
-    }
-
-    static boolean resumeLast(Context context) {
-        RemoteCanvasActivity last = null;
-        for (RemoteCanvasActivity activity : open.keySet()) {
-            if (available(activity)) last = activity;
-        }
-        return last != null && show(context, last);
     }
 
     public static void closeSaved(String id) {
@@ -88,7 +81,7 @@ public final class DesktopSessions {
                 && activity.getRemoteConnection().maintainConnection;
     }
 
-    private static boolean show(Context context, RemoteCanvasActivity activity) {
+    private static void show(Context context, RemoteCanvasActivity activity) {
         ActivityManager manager = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
         for (ActivityManager.AppTask task : manager.getAppTasks()) {
             try {
@@ -99,16 +92,22 @@ public final class DesktopSessions {
                     // Deliver the original launch Intent to the live task selected by the foreground UI.
                     Intent resume = new Intent(activity.getIntent());
                     resume.setClass(context, RemoteCanvasActivity.class);
+                    DesktopWorkspace.markReturning(resume);
                     resume.setFlags((resume.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION)
                             | Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                    task.startActivity(context, resume, null);
-                    return true;
+                    try {
+                        task.startActivity(context, resume, null);
+                    } catch (IllegalArgumentException | SecurityException unavailable) {
+                        task.moveToFront();
+                    }
+                    return;
                 }
-            } catch (IllegalArgumentException ignored) {
+            } catch (IllegalArgumentException | SecurityException ignored) {
                 // Android can remove a task from Recents after returning the list.
             }
         }
-        return false;
+        // Android may have removed the task just before onDestroy detaches its transport.
+        // Starting another login during that interval can replace a live session.
     }
 
     private static RemoteCanvasActivity find(String id) {
@@ -128,16 +127,40 @@ public final class DesktopSessions {
 
     public static boolean isConnecting(String id) {
         RemoteCanvasActivity session = find(id);
-        return session != null && !session.loginConfirmed() && !session.isReconnecting();
+        return session != null && !session.needsManualReconnect() && !session.loginConfirmed() && !session.isReconnecting();
     }
 
-    static void retainedFailure(int task, String id, String reason) {
-        DesktopWorkspace.forgetTask(task);
-        if (id != null && !id.isEmpty() && !"0".equals(id)) failures.put(id, reason);
+    private static int failureBadge(int detail) {
+        return detail == R.string.fold_log_replaced ? R.string.fold_session_replaced
+                : R.string.fold_session_disconnected;
+    }
+
+    static void retainedFailure(String id, int detail, String reason) {
+        if (id != null && !id.isEmpty() && !"0".equals(id)) failures.put(id, new Failure(failureBadge(detail), reason));
         changes.notifyChanged();
     }
 
-    public static CharSequence failure(String id) { return failures.get(id); }
+    static void interrupted(Context context, String id) {
+        if (!isOpen(id) && !failures.containsKey(id)) failures.put(id,
+                new Failure(R.string.fold_session_disconnected, context.getString(R.string.fold_recovery_restart)));
+    }
+
+    public static CharSequence failure(String id) {
+        Failure failure = failures.get(id);
+        return failure == null ? null : failure.reason();
+    }
+
+    public static int badge(String id) {
+        Failure failure = failures.get(id);
+        if (failure != null) return failure.badge();
+        RemoteCanvasActivity session = find(id);
+        if (session != null) {
+            if (session.needsManualReconnect()) return R.string.fold_session_manual;
+            if (session.isReconnecting()) return R.string.fold_session_reconnecting;
+            if (!session.loginConfirmed()) return R.string.fold_session_connecting;
+        }
+        return R.string.fold_session_open;
+    }
 
     static boolean hasTask(int id) {
         if (RetainedDesktop.has(id)) return true;
@@ -149,7 +172,9 @@ public final class DesktopSessions {
 
     public static boolean resumeSaved(Context context, String id) {
         RemoteCanvasActivity session = find(id);
-        return session != null && show(context, session);
+        if (session == null) return false;
+        show(context, session);
+        return true;
     }
 
 }

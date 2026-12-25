@@ -81,6 +81,7 @@ public class RemoteClientLibConstants {
     public static final int RDP_CONNECTED = 54;
     public static final int RDP_DISPLAY_DRIVER_FAILURE = 55;
     public static final int RDP_INVALID_SETTINGS = 56;
+    public static final int RDP_RESUME_WAITING = 57;
     public static final int PRO_FEATURE = 99;
     public static final int ADVANCED_SETTINGS_REQUEST_CODE = 1;
     public static final int DEFAULT_SETTINGS_REQUEST_CODE = 2;

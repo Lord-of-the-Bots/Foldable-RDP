@@ -1,83 +1,76 @@
 package com.iiordanov.bVNC;
 
-/** Retry budget for one desktop, using elapsed realtime. */
+/** One budget per connected desktop. Times use elapsed realtime. */
 final class DesktopReconnect {
-    private static final long NETWORK_SETTLE_MS = 1000;
-    private static final long WINDOW_MS = 120000;
+    static final int MAX_ATTEMPTS = 4;
+    private static final long NETWORK_SETTLE_MS = 1_000;
+    private static final long RETRY_INTERVAL_MS = 5_000;
+    private static final long STABLE_SESSION_MS = 30_000;
+    private static final long WAIT_LIMIT_MS = 120_000;
+
     private int attempts;
+    private long connectedAt = -1;
+    private long nextAttempt;
     private long deadline;
-    private long stableAt;
     private Object candidate;
-    boolean waiting;
-    private boolean deferred;
+    private long stableAt;
+    private boolean waiting;
+    private boolean inFlight;
 
     void connected(long now) {
-        attempts = 0;
+        if (connectedAt < 0) connectedAt = now;
+        waiting = inFlight = false;
         deadline = 0;
         candidate = null;
-        waiting = false;
-        deferred = false;
     }
 
-    void deferNetworkLoss() {
+    /** A short-lived success belongs to the same outage. */
+    void lost(long now) {
+        if (waiting) return;
+        if (connectedAt >= 0 && now - connectedAt >= STABLE_SESSION_MS) attempts = 0;
+        connectedAt = -1;
         waiting = true;
-        deferred = true;
+        inFlight = false;
+        nextAttempt = attempts == 0 ? now : now + RETRY_INTERVAL_MS;
         candidate = null;
     }
 
-    void backgrounded() {
-        if (waiting) deferNetworkLoss();
-        // An in-flight login still counts after the app returns.
-    }
-
-    boolean resumeDeferred(long now) {
-        if (!deferred) return false;
-        deferred = false;
-        deadline = now + WINDOW_MS;
-        return true;
-    }
-
-    boolean lost(long now) {
-        if (waiting) return deferred || !expired(now);
-        if (deadline == 0) deadline = now + WINDOW_MS;
-        if (expired(now)) return false;
+    void pause() {
         candidate = null;
-        waiting = true;
-        return true;
+        deadline = 0;
     }
 
-    boolean expired(long now) {
-        return attempts >= maxAttempts() || now >= deadline;
-    }
+    boolean waiting() { return waiting; }
+    boolean recovering() { return waiting || inFlight; }
+    boolean exhausted() { return attempts >= MAX_ATTEMPTS; }
+    boolean expired(long now) { return deadline != 0 && now >= deadline; }
+    int attemptNumber() { return attempts; }
 
-    /** Spend the single attempt only after the same usable network survives a handover. */
+    /** Only the selected, foreground desktop polls. Offline time costs no attempts. */
     boolean tryStart(long now, Object network) {
-        if (!waiting || deferred || expired(now)) return false;
+        if (!waiting || exhausted() || expired(now)) return false;
+        if (deadline == 0) deadline = now + WAIT_LIMIT_MS;
         if (network == null || !network.equals(candidate)) {
             candidate = network;
             stableAt = now + NETWORK_SETTLE_MS;
             return false;
         }
-        if (now < stableAt) return false;
+        if (now < stableAt || now < nextAttempt) return false;
         waiting = false;
-        candidate = null;
+        inFlight = true;
         attempts++;
+        candidate = null;
         return true;
     }
 
+    int countdownSeconds(long now) {
+        return (int) Math.max(0, (nextAttempt - now + 999) / 1000);
+    }
+
     long delay(long now) {
-        return Math.max(0, Math.min(deadline, stableAt) - now);
-    }
-
-    int attemptNumber() {
-        return waiting ? attempts + 1 : attempts;
-    }
-
-    int maxAttempts() {
-        return 1;
-    }
-
-    boolean retrying() {
-        return attempts > 0;
+        long next = Math.min(now + 1000, deadline);
+        if (stableAt > now) next = Math.min(next, stableAt);
+        if (nextAttempt > now) next = Math.min(next, nextAttempt);
+        return Math.max(1, next - now);
     }
 }

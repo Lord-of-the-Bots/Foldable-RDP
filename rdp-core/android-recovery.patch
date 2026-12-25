@@ -1,0 +1,735 @@
+--- a/include/freerdp/settings.h
++++ b/include/freerdp/settings.h
+@@ -1063,7 +1063,10 @@
+ 	ALIGN64 ARC_CS_PRIVATE_PACKET* ClientAutoReconnectCookie; /* 834 */
+ 	ALIGN64 ARC_SC_PRIVATE_PACKET* ServerAutoReconnectCookie; /* 835 */
+ 	ALIGN64 BOOL PrintReconnectCookie;                        /* 836 */
+-	UINT64 padding0896[896 - 837];                            /* 837 */
++	/* Per-connection state, using reserved slots to preserve the 2.11 ABI. */
++	ALIGN64 BOOL ArcResumeOnly;                               /* 837 */
++	ALIGN64 BOOL ArcSessionConfirmed;                         /* 838 */
++	UINT64 padding0896[896 - 839];                            /* 839 */
+ 
+ 	/* Client Info (Time Zone) */
+ 	ALIGN64 TIME_ZONE_INFORMATION* ClientTimeZone; /* 896 */
+--- a/libfreerdp/core/freerdp.c
++++ b/libfreerdp/core/freerdp.c
+@@ -228,10 +228,8 @@
+ 	}
+ 	else
+ 	{
+-		if (freerdp_get_last_error(instance->context) == FREERDP_ERROR_CONNECT_TRANSPORT_FAILED)
+-			status = freerdp_reconnect(instance);
+-		else
+-			goto freerdp_connect_finally;
++		/* Android owns the retry budget. Never retry a fresh login here. */
++		goto freerdp_connect_finally;
+ 	}
+ 
+ 	if (!status || (status2 != CHANNEL_RC_OK) || !update_post_connect(instance->update))
+@@ -551,7 +549,8 @@
+ 
+ 	rdp = instance->context->rdp;
+ 
+-	if (!utils_reset_abort(instance->context))
++	/* A cancellation racing the UI's decision must remain signalled. */
++	if (!instance->settings->ArcResumeOnly || freerdp_shall_disconnect(instance))
+ 		return FALSE;
+ 	return rdp_client_reconnect(rdp);
+ }
+--- a/libfreerdp/core/connection.c
++++ b/libfreerdp/core/connection.c
+@@ -346,7 +346,13 @@
+ 
+ 	SelectedProtocol = nego_get_selected_protocol(rdp->nego);
+ 
+-	if ((SelectedProtocol & PROTOCOL_SSL) || (SelectedProtocol == PROTOCOL_RDP))
++	if (settings->ArcResumeOnly)
++	{
++		if (SelectedProtocol != PROTOCOL_SSL || settings->UseRdpSecurityLayer ||
++		    settings->AutoLogonEnabled || settings->Password || settings->RedirectionPassword)
++			return FALSE;
++	}
++	else if ((SelectedProtocol & PROTOCOL_SSL) || (SelectedProtocol == PROTOCOL_RDP))
+ 	{
+ 		if ((settings->Username != NULL) &&
+ 		    ((settings->Password != NULL) ||
+@@ -367,18 +373,25 @@
+ 
+ 	for (timeout = 0; timeout < settings->TcpAckTimeout; timeout += 100)
+ 	{
++		if (settings->ArcResumeOnly && freerdp_shall_disconnect(rdp->instance))
++			return FALSE;
+ 		if (rdp_check_fds(rdp) < 0)
+ 		{
+ 			freerdp_set_last_error_if_not(rdp->context, FREERDP_ERROR_CONNECT_TRANSPORT_FAILED);
+ 			return FALSE;
+ 		}
+ 
+-		if (rdp_get_state(rdp) == CONNECTION_STATE_ACTIVE)
++		/* Activation can also mean the Windows login screen. Await positive
++		 * Save Session Info for the original session before opening channels. */
++		if (rdp_get_state(rdp) == CONNECTION_STATE_ACTIVE &&
++		    (!settings->ArcResumeOnly || settings->ArcSessionConfirmed))
+ 			return TRUE;
+ 
+ 		Sleep(100);
+ 	}
+ 
++	if (settings->ArcResumeOnly)
++		freerdp_set_last_error_if_not(rdp->context, FREERDP_ERROR_POST_CONNECT_FAILED);
+ 	WLog_ERR(TAG, "Timeout waiting for activation");
+ 	return FALSE;
+ }
+@@ -420,6 +433,8 @@
+ 
+ 	context->LastError = FREERDP_ERROR_SUCCESS;
+ 	clearChannelError(context);
++	if (rdp->settings->ArcResumeOnly)
++		return !freerdp_shall_disconnect(context->instance);
+ 	return utils_reset_abort(context);
+ }
+ 
+@@ -532,6 +547,11 @@
+ 		return FALSE;
+ 
+ 	settings = rdp->settings;
++	if (settings->ArcResumeOnly)
++	{
++		freerdp_set_last_error_log(rdp->context, FREERDP_ERROR_POST_CONNECT_FAILED);
++		return FALSE;
++	}
+ 
+ 	if (!rdp_client_disconnect_and_clear(rdp))
+ 		return FALSE;
+@@ -605,9 +625,9 @@
+ 	if (!rdp || !rdp->context || !rdp->context->channels)
+ 		return FALSE;
+ 
+-	if (!rdp_client_disconnect_and_clear(rdp))
+-		return FALSE;
+-
++	/* Android already tore down the broken transport before waiting. */
++	if (!rdp->settings->ArcResumeOnly || freerdp_shall_disconnect(rdp->instance))
++		return FALSE;
+ 	status = rdp_client_connect(rdp);
+ 
+ 	if (status)
+--- a/libfreerdp/core/capabilities.c
++++ b/libfreerdp/core/capabilities.c
+@@ -234,7 +234,9 @@
+ 	if (settings->NoBitmapCompressionHeader)
+ 		extraFlags |= NO_BITMAP_COMPRESSION_HDR;
+ 
+-	if (settings->AutoReconnectionEnabled)
++	if (settings->AutoReconnectionEnabled && settings->SelectedProtocol == PROTOCOL_SSL &&
++	    settings->Authentication && settings->AuthenticationLevel && !settings->IgnoreCertificate &&
++	    !settings->AutoAcceptCertificate && !settings->GatewayEnabled && !settings->RedirectionFlags)
+ 		extraFlags |= AUTORECONNECT_SUPPORTED;
+ 
+ 	if (settings->FastPathOutput)
+--- a/libfreerdp/core/nego.c
++++ b/libfreerdp/core/nego.c
+@@ -196,6 +196,12 @@
+ 	}
+ 
+ 	WLog_DBG(TAG, "Negotiated %s security", protocol_security_string(nego->SelectedProtocol));
++	/* Never start another authentication mechanism for an ARC request. */
++	if (settings->ArcResumeOnly && nego->SelectedProtocol != PROTOCOL_SSL)
++	{
++		freerdp_set_last_error_log(nego->transport->context, FREERDP_ERROR_SECURITY_NEGO_CONNECT_FAILED);
++		return FALSE;
++	}
+ 	/* update settings with negotiated protocol security */
+ 	settings->RequestedProtocols = nego->RequestedProtocols;
+ 	settings->SelectedProtocol = nego->SelectedProtocol;
+--- a/libfreerdp/crypto/tls.c
++++ b/libfreerdp/crypto/tls.c
+@@ -1438,6 +1438,10 @@
+ 		goto end;
+ 	}
+ 
++	/* An automatic return is limited to the exact certificate accepted in memory. */
++	if (tls->settings->ArcResumeOnly)
++		goto end;
++
+ 	if (is_accepted_fingerprint(cert, tls->settings->CertificateAcceptedFingerprints))
+ 	{
+ 		verification_status = 1;
+--- a/libfreerdp/core/rdp.c
++++ b/libfreerdp/core/rdp.c
+@@ -834,6 +834,12 @@
+ 
+ 	Stream_Read_UINT32(s, arcStatus); /* arcStatus (4 bytes) */
+ 	WLog_WARN(TAG, "AutoReconnectStatus: 0x%08" PRIX32 "", arcStatus);
++	/* MS-RDPBCGR 2.2.4.1: this PDU reports a failed automatic return. */
++	if (rdp->settings->ArcResumeOnly)
++	{
++		freerdp_set_last_error_log(rdp->context, FREERDP_ERROR_POST_CONNECT_FAILED);
++		return FALSE;
++	}
+ 	return TRUE;
+ }
+ 
+--- a/libfreerdp/core/info.c
++++ b/libfreerdp/core/info.c
+@@ -186,7 +186,6 @@
+ 
+ static BOOL rdp_read_server_auto_reconnect_cookie(rdpRdp* rdp, wStream* s, logon_info_ex* info)
+ {
+-	BYTE* p;
+ 	ARC_SC_PRIVATE_PACKET* autoReconnectCookie;
+ 	rdpSettings* settings = rdp->settings;
+ 	autoReconnectCookie = settings->ServerAutoReconnectCookie;
+@@ -194,6 +193,21 @@
+ 	if (Stream_GetRemainingLength(s) < 28)
+ 		return FALSE;
+ 
++	if (settings->ArcResumeOnly)
++	{
++		UINT32 version, id;
++		Stream_Seek(s, 4);
++		Stream_Peek_UINT32(s, version);
++		Stream_Seek(s, 4);
++		Stream_Peek_UINT32(s, id);
++		Stream_Rewind(s, 8);
++		if (version != AUTO_RECONNECT_VERSION_1 || id != autoReconnectCookie->logonId)
++		{
++			freerdp_set_last_error_log(rdp->context, FREERDP_ERROR_POST_CONNECT_FAILED);
++			return FALSE;
++		}
++	}
++
+ 	Stream_Read_UINT32(s, autoReconnectCookie->cbLen); /* cbLen (4 bytes) */
+ 
+ 	if (autoReconnectCookie->cbLen != 28)
+@@ -205,27 +219,8 @@
+ 	Stream_Read_UINT32(s, autoReconnectCookie->version);    /* Version (4 bytes) */
+ 	Stream_Read_UINT32(s, autoReconnectCookie->logonId);    /* LogonId (4 bytes) */
+ 	Stream_Read(s, autoReconnectCookie->arcRandomBits, 16); /* ArcRandomBits (16 bytes) */
+-	p = autoReconnectCookie->arcRandomBits;
+-	WLog_DBG(TAG,
+-	         "ServerAutoReconnectCookie: Version: %" PRIu32 " LogonId: %" PRIu32
+-	         " SecurityVerifier: "
+-	         "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8
+-	         "%02" PRIX8 ""
+-	         "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8
+-	         "%02" PRIX8 "",
+-	         autoReconnectCookie->version, autoReconnectCookie->logonId, p[0], p[1], p[2], p[3],
+-	         p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15]);
++	/* Reconnect data stays in the transport. Never print it, even in debug mode. */
+ 	info->LogonId = autoReconnectCookie->logonId;
+-	CopyMemory(info->ArcRandomBits, p, 16);
+-
+-	if ((settings->PrintReconnectCookie))
+-	{
+-		char* base64;
+-		base64 = crypto_base64_encode((BYTE*)autoReconnectCookie, sizeof(ARC_SC_PRIVATE_PACKET));
+-		WLog_INFO(TAG, "Reconnect-cookie: %s", base64);
+-		free(base64);
+-	}
+-
+ 	return TRUE;
+ }
+ 
+@@ -261,7 +256,6 @@
+ 
+ static BOOL rdp_write_client_auto_reconnect_cookie(rdpRdp* rdp, wStream* s)
+ {
+-	BYTE* p;
+ 	ARC_CS_PRIVATE_PACKET* autoReconnectCookie;
+ 	rdpSettings* settings;
+ 
+@@ -273,17 +267,6 @@
+ 	autoReconnectCookie = settings->ClientAutoReconnectCookie;
+ 	WINPR_ASSERT(autoReconnectCookie);
+ 
+-	p = autoReconnectCookie->securityVerifier;
+-	WINPR_ASSERT(p);
+-
+-	WLog_DBG(TAG,
+-	         "ClientAutoReconnectCookie: Version: %" PRIu32 " LogonId: %" PRIu32 " ArcRandomBits: "
+-	         "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8
+-	         "%02" PRIX8 ""
+-	         "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8 "%02" PRIX8
+-	         "%02" PRIX8 "",
+-	         autoReconnectCookie->version, autoReconnectCookie->logonId, p[0], p[1], p[2], p[3],
+-	         p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11], p[12], p[13], p[14], p[15]);
+ 	if (!Stream_EnsureRemainingCapacity(s, 12ull + 16ull))
+ 		return FALSE;
+ 	Stream_Write_UINT32(s, autoReconnectCookie->cbLen);         /* cbLen (4 bytes) */
+@@ -468,7 +451,8 @@
+ 
+ 	if (settings->ServerAutoReconnectCookie->cbLen > UINT16_MAX)
+ 		goto fail;
+-	cbAutoReconnectCookie = (UINT16)settings->ServerAutoReconnectCookie->cbLen;
++	cbAutoReconnectCookie = settings->ArcResumeOnly ?
++	    (UINT16)settings->ServerAutoReconnectCookie->cbLen : 0;
+ 
+ 	if (!Stream_EnsureRemainingCapacity(s, 4ull + cbClientAddress + 2ull + cbClientDir))
+ 		goto fail;
+@@ -732,6 +716,16 @@
+ 		}
+ 	}
+ 
++	if (settings->ArcResumeOnly)
++	{
++		/* MS-RDPBCGR 3.3.5.3.11 permits fallback to supplied credentials.
++		 * Send empty domain, username and password for a return attempt. */
++		if ((flags & (INFO_AUTOLOGON | INFO_PASSWORD_IS_SC_PIN)) ||
++		    !settings->ServerAutoReconnectCookie ||
++		    settings->ServerAutoReconnectCookie->cbLen != sizeof(ARC_SC_PRIVATE_PACKET))
++			return FALSE;
++		goto skipCredentials;
++	}
+ 	if (settings->Domain)
+ 	{
+ 		const int rc = ConvertToUnicode(CP_UTF8, 0, settings->Domain, -1, &domainW, 0);
+@@ -797,6 +791,7 @@
+ 	/* excludes (!) the length of the mandatory null terminator */
+ 	cbPassword = cbPassword >= 2 ? cbPassword - 2 : cbPassword;
+ 
++skipCredentials:
+ 	if (!settings->RemoteAssistanceMode)
+ 	{
+ 		const int rc =
+@@ -894,8 +889,9 @@
+ 
+ 	if (settings->RdpVersion >= RDP_VERSION_5_PLUS)
+ 		ret = rdp_write_extended_info_packet(rdp, s); /* extraInfo */
+-
+-	return TRUE;
++	else if (settings->ArcResumeOnly)
++		return FALSE;
++	return ret;
+ }
+ 
+ /**
+@@ -959,7 +955,12 @@
+ 		return FALSE;
+ 	}
+ 
+-	rdp_write_info_packet(rdp, s);
++	if (!rdp_write_info_packet(rdp, s))
++	{
++		Stream_Release(s);
++		freerdp_set_last_error_if_not(rdp->context, FREERDP_ERROR_POST_CONNECT_FAILED);
++		return FALSE;
++	}
+ 	return rdp_send(rdp, s, MCS_GLOBAL_CHANNEL_ID);
+ }
+ 
+@@ -1290,6 +1291,16 @@
+ 		case INFO_TYPE_LOGON_EXTENDED_INF:
+ 			ZeroMemory(&logonInfoEx, sizeof(logonInfoEx));
+ 			status = rdp_recv_logon_info_extended(rdp, s, &logonInfoEx);
++			if (rdp->settings->ArcResumeOnly && !rdp->settings->ArcSessionConfirmed)
++			{
++				if (!status || logonInfoEx.haveErrorInfo)
++				{
++					freerdp_set_last_error_log(context, FREERDP_ERROR_POST_CONNECT_FAILED);
++					return FALSE;
++				}
++				if (logonInfoEx.haveCookie)
++					rdp->settings->ArcSessionConfirmed = TRUE;
++			}
+ 
+ 			if (status && update->SaveSessionInfo)
+ 				status = update->SaveSessionInfo(context, infoType, &logonInfoEx);
+--- a/client/Android/android_freerdp.c
++++ b/client/Android/android_freerdp.c
+@@ -181,8 +181,11 @@
+ 		y2 = MAX(y2, cinvalid[i].y + cinvalid[i].h);
+ 	}
+ 
+-	freerdp_callback("OnGraphicsUpdate", "(JIIII)V", (jlong)context->instance, x1, y1, x2 - x1,
+-	                 y2 - y1);
++	if (!ctx->recovering)
++		freerdp_callback("OnGraphicsUpdate", "(JIIII)V", (jlong)context->instance, x1, y1, x2 - x1,
++		                 y2 - y1);
++	else
++		ctx->recoveryPaint = TRUE;
+ 
+ 	hwnd->invalid->null = TRUE;
+ 	hwnd->ninvalid = 0;
+@@ -194,6 +197,8 @@
+ 	if (!context || !context->instance || !context->settings)
+ 		return FALSE;
+ 
++	if (((androidContext*)context)->recovering)
++		return TRUE;
+ 	freerdp_callback("OnGraphicsResize", "(JIII)V", (jlong)context->instance,
+ 	                 context->settings->DesktopWidth, context->settings->DesktopHeight,
+ 	                 context->settings->ColorDepth);
+@@ -213,6 +218,10 @@
+ 	if (!settings)
+ 		return FALSE;
+ 
++	/* Only the current transport can supply an automatic return. */
++	settings->AutoReconnectionEnabled = settings->AutoReconnectionEnabled && settings->TlsSecurity && !settings->GatewayEnabled;
++	settings->PrintReconnectCookie = FALSE;
++	settings->ServerAutoReconnectCookie->cbLen = 0;
+ 	rc = PubSub_SubscribeChannelConnected(instance->context->pubSub,
+ 	                                      android_OnChannelConnectedEventHandler);
+ 
+@@ -316,6 +325,10 @@
+ 	update = instance->update;
+ 	settings = instance->settings;
+ 
++	/* The graphics queue must not retain work from a previous transport.
++	 * Leave rendering for NLA and other non-resumable security modes unchanged. */
++	if (settings->AutoReconnectionEnabled && settings->SelectedProtocol == 0x00000001)
++		settings->AsyncUpdate = FALSE;
+ 	if (!gdi_init(instance, PIXEL_FORMAT_RGBX32))
+ 		return FALSE;
+ 
+@@ -479,6 +492,86 @@
+ 	return 0;
+ }
+ 
++/* Only a direct TLS connection can return without a second credential exchange.
++ * The application grants each attempt, including the first one. */
++static BOOL android_server_ended(freerdp* instance)
++{
++	const UINT32 info = freerdp_error_info(instance);
++	return instance->context->disconnectUltimatum || (info != ERRINFO_SUCCESS && info != ERRINFO_NONE);
++}
++
++static BOOL android_resume_desktop(freerdp* instance)
++{
++	rdpSettings* s = instance->settings;
++	androidContext* ctx = (androidContext*)instance->context;
++	const ARC_SC_PRIVATE_PACKET* arc = s->ServerAutoReconnectCookie;
++	const UINT32 tlsProtocol = 0x00000001; /* MS-RDPBCGR PROTOCOL_SSL */
++	if (!s->AutoReconnectionEnabled || s->SelectedProtocol != tlsProtocol ||
++	    !s->TlsSecurity || s->UseRdpSecurityLayer || !s->NegotiateSecurityLayer ||
++	    !s->Authentication || !s->AuthenticationLevel || s->IgnoreCertificate || s->AutoAcceptCertificate ||
++	    !s->AcceptedCert || !s->AcceptedCertLength || s->GatewayEnabled ||
++	    s->RedirectionFlags || s->RedirectionPassword || s->LoadBalanceInfoLength ||
++	    s->RemoteAssistanceMode || s->SmartcardLogon || s->PasswordIsSmartcardPin ||
++	    s->RestrictedAdminModeRequired || s->AsyncInput || s->AsyncUpdate ||
++	    !arc || arc->cbLen != sizeof(*arc) || !arc->logonId ||
++	    arc->version != AUTO_RECONNECT_VERSION_1 ||
++	    freerdp_get_last_error(instance->context) != FREERDP_ERROR_CONNECT_TRANSPORT_FAILED)
++		return FALSE;
++
++	while (!freerdp_shall_disconnect(instance) && !android_server_ended(instance) &&
++	       !getChannelError(instance->context))
++	{
++		UINT32 error = freerdp_get_last_error(instance->context);
++		if (error != FREERDP_ERROR_CONNECT_TRANSPORT_FAILED && error != FREERDP_ERROR_CONNECT_FAILED &&
++		    error != FREERDP_ERROR_DNS_ERROR && error != FREERDP_ERROR_DNS_NAME_NOT_FOUND)
++			return FALSE;
++
++		ctx->recovering = TRUE;
++		ctx->recoveryPaint = FALSE;
++		/* Keep the no-fallback policy through subsequent returns. Confirmation
++		 * belongs only to the current attempt and is never carried forward. */
++		s->ArcResumeOnly = TRUE;
++		s->ArcSessionConfirmed = FALSE;
++		if (!freerdp_disconnect_before_reconnect(instance))
++			return FALSE;
++		freerdp_set_last_error(instance->context, error);
++		if (!freerdp_callback_bool_result("OnRecovery", "(J)Z", (jlong)instance) ||
++		    freerdp_shall_disconnect(instance))
++			return FALSE;
++
++		/* Keep the negotiated TLS transport. Never fall back to another login. */
++		s->RdpSecurity = s->NlaSecurity = s->ExtSecurity = FALSE;
++		s->AutoLogonEnabled = FALSE;
++		if (!freerdp_settings_set_string(s, FreeRDP_Password, NULL) ||
++		    !freerdp_settings_set_string(s, FreeRDP_PasswordHash, NULL))
++			return FALSE;
++		freerdp_set_last_error(instance->context, FREERDP_ERROR_SUCCESS);
++		if (!freerdp_reconnect(instance))
++			continue;
++
++		if (!s->ArcSessionConfirmed || freerdp_shall_disconnect(instance) ||
++		    android_server_ended(instance) || getChannelError(instance->context))
++			return FALSE;
++		/* Drop input queued for the lost desktop. The UI is still suspended. */
++		if (!android_discard_input(instance))
++			return FALSE;
++		ctx->recovering = FALSE;
++		freerdp_callback("OnConnectionSuccess", "(J)V", (jlong)instance);
++		freerdp_callback("OnSettingsChanged", "(JIII)V", (jlong)instance, s->DesktopWidth,
++		                 s->DesktopHeight, s->ColorDepth);
++		if (ctx->recoveryPaint)
++			freerdp_callback("OnGraphicsUpdate", "(JIIII)V", (jlong)instance, 0, 0,
++			                 s->DesktopWidth, s->DesktopHeight);
++		if (s->RefreshRect && instance->update->RefreshRect)
++		{
++			const RECTANGLE_16 rect = { 0, 0, s->DesktopWidth - 1, s->DesktopHeight - 1 };
++			instance->update->RefreshRect(instance->context, 1, &rect);
++		}
++		return TRUE;
++	}
++	return FALSE;
++}
++
+ static int android_freerdp_run(freerdp* instance)
+ {
+ 	DWORD count;
+@@ -532,10 +625,8 @@
+ 
+ 		if (!freerdp_check_event_handles(context))
+ 		{
+-			/* TODO: Auto reconnect
+-			if (xf_auto_reconnect(instance))
+-			    continue;
+-			    */
++			if (android_resume_desktop(instance))
++				continue;
+ 			WLog_ERR(TAG, "Failed to check FreeRDP file descriptor");
+ 			status = GetLastError();
+ 			break;
+@@ -621,6 +712,8 @@
+ 	if (!android_event_queue_init(instance))
+ 		return FALSE;
+ 
++	/* A document can still explicitly turn automatic recovery off. */
++	instance->settings->AutoReconnectionEnabled = TRUE;
+ 	instance->PreConnect = android_pre_connect;
+ 	instance->PostConnect = android_post_connect;
+ 	instance->PostDisconnect = android_post_disconnect;
+--- a/client/Android/android_freerdp.h
++++ b/client/Android/android_freerdp.h
+@@ -29,6 +29,8 @@
+ 	HANDLE thread;
+ 
+ 	BOOL is_connected;
++	BOOL recovering;
++	BOOL recoveryPaint;
+ 
+ 	BOOL clipboardSync;
+ 	wClipboard* clipboard;
+--- a/client/Android/android_event.h
++++ b/client/Android/android_event.h
+@@ -56,6 +56,7 @@
+ 	int size;
+ 	int count;
+ 	HANDLE isSet;
++	CRITICAL_SECTION lock;
+ 	ANDROID_EVENT** events;
+ };
+ typedef struct _ANDROID_EVENT_QUEUE ANDROID_EVENT_QUEUE;
+@@ -64,6 +65,7 @@
+ 
+ FREERDP_LOCAL HANDLE android_get_handle(freerdp* inst);
+ FREERDP_LOCAL BOOL android_check_handle(freerdp* inst);
++FREERDP_LOCAL BOOL android_discard_input(freerdp* inst);
+ 
+ FREERDP_LOCAL ANDROID_EVENT_KEY* android_event_key_new(int flags, UINT16 scancode);
+ FREERDP_LOCAL ANDROID_EVENT_KEY* android_event_unicodekey_new(UINT16 flags, UINT16 key);
+--- a/client/Android/android_event.c
++++ b/client/Android/android_event.c
+@@ -28,7 +28,7 @@
+ #include "android_freerdp.h"
+ #include "android_cliprdr.h"
+ 
+-BOOL android_push_event(freerdp* inst, ANDROID_EVENT* event)
++static BOOL android_push_locked(freerdp* inst, ANDROID_EVENT* event)
+ {
+ 	androidContext* aCtx = (androidContext*)inst->context;
+ 
+@@ -47,18 +47,37 @@
+ 	}
+ 
+ 	aCtx->event_queue->events[(aCtx->event_queue->count)++] = event;
+-	return SetEvent(aCtx->event_queue->isSet);
+-}
+-
+-static ANDROID_EVENT* android_peek_event(ANDROID_EVENT_QUEUE* queue)
+-{
+-	ANDROID_EVENT* event;
+-
+-	if (queue->count < 1)
+-		return NULL;
+-
+-	event = queue->events[0];
+-	return event;
++	if (SetEvent(aCtx->event_queue->isSet))
++		return TRUE;
++	aCtx->event_queue->count--;
++	return FALSE;
++}
++
++BOOL android_push_event(freerdp* inst, ANDROID_EVENT* event)
++{
++	ANDROID_EVENT_QUEUE* queue = ((androidContext*)inst->context)->event_queue;
++	BOOL ok;
++	EnterCriticalSection(&queue->lock);
++	ok = android_push_locked(inst, event);
++	LeaveCriticalSection(&queue->lock);
++	return ok;
++}
++
++BOOL android_discard_input(freerdp* inst)
++{
++	ANDROID_EVENT_QUEUE* queue = ((androidContext*)inst->context)->event_queue;
++	BOOL ok = TRUE;
++	EnterCriticalSection(&queue->lock);
++	while (queue->count > 0)
++	{
++		ANDROID_EVENT* event = queue->events[--queue->count];
++		if (event->type == EVENT_TYPE_DISCONNECT)
++			ok = FALSE;
++		android_event_free(event);
++	}
++	ResetEvent(queue->isSet);
++	LeaveCriticalSection(&queue->lock);
++	return ok;
+ }
+ 
+ static ANDROID_EVENT* android_pop_event(ANDROID_EVENT_QUEUE* queue)
+@@ -86,9 +105,13 @@
+ 	rdpContext* context = inst->context;
+ 	androidContext* afc = (androidContext*)context;
+ 
+-	while (android_peek_event(queue))
+-	{
++	for (;;)
++	{
++		EnterCriticalSection(&queue->lock);
+ 		event = android_pop_event(queue);
++		LeaveCriticalSection(&queue->lock);
++		if (!event)
++			break;
+ 
+ 		if (event->type == EVENT_TYPE_KEY)
+ 		{
+@@ -317,6 +340,7 @@
+ 		return FALSE;
+ 	}
+ 
++	InitializeCriticalSection(&queue->lock);
+ 	aCtx->event_queue = queue;
+ 	return TRUE;
+ }
+@@ -334,6 +358,8 @@
+ 
+ 	if (queue)
+ 	{
++		android_discard_input(inst);
++		DeleteCriticalSection(&queue->lock);
+ 		if (queue->isSet)
+ 		{
+ 			CloseHandle(queue->isSet);
+--- a/libfreerdp/core/settings.c
++++ b/libfreerdp/core/settings.c
+@@ -625,6 +625,10 @@
+ 	free(settings->ClientRandom);
+ 	free(settings->ServerCertificate);
+ 	certificate_free(settings->RdpServerCertificate);
++	if (settings->ClientAutoReconnectCookie)
++		SecureZeroMemory(settings->ClientAutoReconnectCookie, sizeof(ARC_CS_PRIVATE_PACKET));
++	if (settings->ServerAutoReconnectCookie)
++		SecureZeroMemory(settings->ServerAutoReconnectCookie, sizeof(ARC_SC_PRIVATE_PACKET));
+ 	free(settings->ClientAutoReconnectCookie);
+ 	free(settings->ServerAutoReconnectCookie);
+ 	free(settings->ClientTimeZone);
+--- a/libfreerdp/core/client.h
++++ b/libfreerdp/core/client.h
+@@ -114,6 +114,9 @@
+ 	CRITICAL_SECTION channelsLock;
+ 
+ 	wHashTable* openHandles;
++	struct early_channel_packet* earlyHead;
++	struct early_channel_packet* earlyTail;
++	size_t earlyBytes;
+ };
+ 
+ FREERDP_LOCAL rdpChannels* freerdp_channels_new(freerdp* instance);
+--- a/libfreerdp/core/client.c
++++ b/libfreerdp/core/client.c
+@@ -153,11 +153,40 @@
+ 	return NULL;
+ }
+ 
++/* Servers can start channel negotiation before sending Save Session Info.
++ * Defer dispatch until the original session and its channel handles are ready. */
++typedef struct early_channel_packet
++{
++	struct early_channel_packet* next;
++	UINT16 id;
++	UINT32 flags;
++	size_t length, total;
++	BYTE data[];
++} EarlyChannelPacket;
++
++static BOOL drain_early_packets(rdpChannels* channels, BOOL deliver)
++{
++	BOOL ok = TRUE;
++	while (channels->earlyHead)
++	{
++		EarlyChannelPacket* packet = channels->earlyHead;
++		channels->earlyHead = packet->next;
++		if (deliver && ok)
++			ok = freerdp_channels_data(channels->instance, packet->id, packet->data,
++			                           packet->length, packet->flags, packet->total);
++		free(packet);
++	}
++	channels->earlyTail = NULL;
++	channels->earlyBytes = 0;
++	return ok;
++}
++
+ void freerdp_channels_free(rdpChannels* channels)
+ {
+ 	if (!channels)
+ 		return;
+ 
++	drain_early_packets(channels, FALSE);
+ 	DeleteCriticalSection(&channels->channelsLock);
+ 
+ 	if (channels->queue)
+@@ -415,6 +444,8 @@
+ 		channels->drdynvc->OnChannelDetached = freerdp_drdynvc_on_channel_detached;
+ 	}
+ 
++	if (!drain_early_packets(channels, TRUE))
++		return CHANNEL_RC_BAD_CHANNEL;
+ fail:
+ 	return error;
+ }
+@@ -462,6 +493,32 @@
+ 		return FALSE;
+ 	}
+ 
++	if (!channels->connected && instance->settings->ArcResumeOnly)
++	{
++		const size_t limit = 4U * 1024U * 1024U;
++		EarlyChannelPacket* packet;
++		if (dataSize > limit - sizeof(*packet) ||
++		    channels->earlyBytes > limit - sizeof(*packet) - dataSize ||
++		    !(packet = malloc(sizeof(*packet) + dataSize)))
++		{
++			freerdp_set_last_error_log(instance->context, FREERDP_ERROR_POST_CONNECT_FAILED);
++			return FALSE;
++		}
++		packet->next = NULL;
++		packet->id = channelId;
++		packet->flags = flags;
++		packet->length = dataSize;
++		packet->total = totalSize;
++		CopyMemory(packet->data, cdata, dataSize);
++		if (channels->earlyTail)
++			channels->earlyTail->next = packet;
++		else
++			channels->earlyHead = packet;
++		channels->earlyTail = packet;
++		channels->earlyBytes += sizeof(*packet) + dataSize;
++		return TRUE;
++	}
++
+ 	pChannelOpenData = freerdp_channels_find_channel_open_data_by_name(channels, channel->Name);
+ 
+ 	if (!pChannelOpenData)
+@@ -664,6 +721,7 @@
+ 	CHANNEL_OPEN_DATA* pChannelOpenData;
+ 	CHANNEL_CLIENT_DATA* pChannelClientData;
+ 
++	drain_early_packets(channels, FALSE);
+ 	if (!channels->connected)
+ 		return 0;
+ 

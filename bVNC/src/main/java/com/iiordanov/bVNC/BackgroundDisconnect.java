@@ -199,6 +199,7 @@ final class BackgroundDisconnect implements Application.ActivityLifecycleCallbac
     @Override public void onActivityStopped(Activity activity) {
         if (--visible != 0 || activity.isChangingConfigurations()) return;
         background = true;
+        DesktopWorkspace.backgrounded();
         DesktopSessions.workspaceVisibilityChanged();
         if (!DesktopWorkspace.hasDesktops()) return;
         if (limit(WIFI) == 0 && limit(MOBILE) == 0) return;

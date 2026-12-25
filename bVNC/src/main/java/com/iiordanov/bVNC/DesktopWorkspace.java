@@ -8,17 +8,11 @@ import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
 import android.os.Bundle;
-import android.util.Log;
-import android.view.View;
-import android.view.ViewTreeObserver;
 
 import com.undatech.opaque.ConnectionGridActivity;
-import com.undatech.opaque.IntentHelper;
 
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 /** The single Recents card owns the lifetime of the open desktops. Main thread only. */
@@ -27,23 +21,21 @@ public final class DesktopWorkspace {
     private static final String SAVED_PROFILES = "com.foldable.rdp.OPEN_PROFILES";
     private static final String SAVED_GENERATION = "com.foldable.rdp.WORKSPACE_GENERATION";
     public static final String UNLOCK = "com.foldable.rdp.UNLOCK_WORKSPACE";
+    private static final String RETURNING = "com.foldable.rdp.RETURNING_DESKTOP";
     private static final String LAUNCH_TOKEN = "com.foldable.rdp.INTERNAL_DESKTOP";
     private static final String processToken = java.util.UUID.randomUUID().toString();
 
     public static void markInternal(Intent intent) { intent.putExtra(LAUNCH_TOKEN, processToken); }
+    static void markReturning(Intent intent) { intent.putExtra(RETURNING, true); }
     static boolean internal(Intent intent) { return processToken.equals(intent.getStringExtra(LAUNCH_TOKEN)); }
 
     private static final int NONE = -1;
     private static final LinkedHashMap<Integer, Long> desktops = new LinkedHashMap<>();
-    private static final ArrayDeque<Integer> pending = new ArrayDeque<>();
     private static int card = NONE;
-    private static int destination = NONE;
-    private static int replacing = NONE;
-    private static int resumeGeneration;
+    private static int returningTask = NONE;
     private static boolean initialized;
     private static boolean checkedForceStop;
     private static boolean wasHidden;
-    private static Activity resumed;
 
     private DesktopWorkspace() {}
 
@@ -67,6 +59,11 @@ public final class DesktopWorkspace {
             }
         }
 
+        void remove() {
+            try { task.finishAndRemoveTask(); }
+            catch (IllegalArgumentException ignored) { /* Already removed by Android. */ }
+        }
+
         boolean bringForward(Activity caller) {
             try {
                 // Android retains the original Intent, URI grants and Activity instance state.
@@ -84,6 +81,7 @@ public final class DesktopWorkspace {
                 Intent original = info.baseIntent;
                 Intent intent = new Intent(original).setFlags((original.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         | Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_NO_ANIMATION);
+                if (desktop) markReturning(intent);
                 task.startActivity(caller, intent, null);
                 return true;
             } catch (IllegalArgumentException | SecurityException | android.content.ActivityNotFoundException ignored) {
@@ -120,11 +118,13 @@ public final class DesktopWorkspace {
             discard(windows, NONE);
             return false;
         }
-        for (Window window : windows.values()) {
+        for (var entry : windows.entrySet()) {
+            Window window = entry.getValue();
             if (window.excluded) continue;
-            if (initialized) queueMissing(card);
-            if (initialized && destination == NONE && DesktopSessions.resumeLast(launcher)) return true;
+            // Do not select a different desktop behind the visible card.
+            returningTask = window.desktop ? entry.getKey() : NONE;
             if (window.bringForward(launcher)) return true;
+            returningTask = NONE;
         }
         // Swiping away the app card can leave hidden tasks alive even after a process restart.
         if (!hasCard(windows(launcher))) discard(windows, NONE);
@@ -184,53 +184,49 @@ public final class DesktopWorkspace {
             returnToComputers(activity);
             return false;
         }
-        List<Integer> saved = state == null ? null : state.getIntegerArrayList(OPEN_TASKS);
         if (stopped || orphan) discard(windows, activity.getTaskId());
         initialized = true;
-        if (stopped || orphan || saved == null || saved.isEmpty()) return true;
-        long[] profiles = state.getLongArray(SAVED_PROFILES);
-        for (int i = 0; i < saved.size(); i++) {
-            int id = saved.get(i);
-            long profile = profiles != null && i < profiles.length ? profiles[i] : 0;
-            Window w = windows.get(id);
-            if ((w != null && w.desktop) || (w == null && profile > 0)) {
-                desktops.put(id, profile);
-                pending.add(id);
-                destination = id;
-            }
+        if (!stopped && !orphan && state != null) {
+            if (own != null && !own.excluded) card = activity.getTaskId();
+            retirePreviousWindows(activity, windows, state);
         }
-        card = activity.getTaskId();
-        if (desktops.containsKey(card)) destination = card;
         return true;
     }
 
-    static void replacedTask(int old, int current) {
-        if (old == current) return;
-        desktops.remove(old);
-        pending.remove(old);
-        if (destination == old) destination = current;
-        if (replacing == old) replacing = NONE;
+    /**
+     * A saved task is a checkpoint of the UI, never permission to start another login.
+     * The selected window may offer a manual connection. Retire stale hidden tasks
+     * without opening them or loading their credentials.
+     */
+    private static void retirePreviousWindows(Activity activity, Map<Integer, Window> windows, Bundle state) {
+        ArrayList<Integer> saved = state.getIntegerArrayList(OPEN_TASKS);
+        if (saved == null) return;
+        long[] profiles = state.getLongArray(SAVED_PROFILES);
+        for (int i = 0; i < saved.size(); i++) {
+            int id = saved.get(i);
+            Window window = windows.get(id);
+            if (id == activity.getTaskId() || window == null || !window.desktop || DesktopSessions.hasTask(id)) continue;
+            if (profiles != null && i < profiles.length && profiles[i] > 0) {
+                DesktopSessions.interrupted(activity, Long.toString(profiles[i]));
+            }
+            window.remove();
+        }
+    }
+
+    static boolean restoring(Activity activity, Bundle state) {
+        Intent launch = activity.getIntent();
+        return state != null || activity.getTaskId() == returningTask || desktops.containsKey(activity.getTaskId())
+                || launch.getBooleanExtra(RETURNING, false)
+                || (launch.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+                || (launch.hasExtra(LAUNCH_TOKEN) && !internal(launch));
     }
 
     static void closeRetainedTask(Context context, int task) {
-        forgetTask(task);
-        Map<Integer, Window> tasks = windows(context);
-        if (card == task) {
-            card = NONE;
-            for (int id : tasks.keySet()) if (id != task) { useCard(tasks, id); break; }
-        }
-        Window window = tasks.get(task);
-        if (window != null && window.desktop) {
-            try { window.task.finishAndRemoveTask(); }
-            catch (IllegalArgumentException ignored) { /* Already removed by Android. */ }
-        }
-    }
-
-    static void forgetTask(int task) {
         desktops.remove(task);
-        pending.remove(task);
-        if (replacing == task) replacing = NONE;
-        if (destination == task) destination = NONE;
+        Map<Integer, Window> tasks = windows(context);
+        handOffCard(tasks, task);
+        Window window = tasks.get(task);
+        if (window != null && window.desktop) window.remove();
     }
 
     static boolean canKeepTransport(Activity activity) {
@@ -238,37 +234,9 @@ public final class DesktopWorkspace {
         return desktops.containsKey(task) && (!activity.isFinishing() || task != card);
     }
 
-    static void restoreLostDesktop(int task) {
-        if (!desktops.containsKey(task)) return;
-        if (resumed == null || resumed.isFinishing() || BackgroundDisconnect.isBackground()) {
-            wasHidden = true;
-            return;
-        }
-        if (destination == NONE) {
-            queueMissing(resumed.getTaskId());
-            if (!desktops.containsKey(resumed.getTaskId()) && destination != NONE) destination = resumed.getTaskId();
-        } else if (!pending.contains(task)) pending.add(task);
-        if (destination != NONE) resumed(resumed);
-    }
-
-    static boolean restoring(int task) { return replacing != NONE || pending.contains(task) || destination == task; }
-
-    /** The user's next choice takes precedence over a queued return to another task. */
-    public static void userSelectedDesktop() {
-        if (destination == NONE && replacing == NONE) return;
-        destination = replacing = NONE;
-        pending.clear();
-        resumeGeneration++;
-    }
-
     static void registered(Activity desktop, long profile) {
         int id = desktop.getTaskId();
-        if (replacing != NONE && Long.valueOf(profile).equals(desktops.get(replacing))) {
-            desktops.remove(replacing);
-            pending.remove(replacing);
-            if (destination == replacing) destination = id;
-            replacing = NONE;
-        }
+        if (id == returningTask) returningTask = NONE;
         desktops.put(id, profile);
     }
 
@@ -292,7 +260,11 @@ public final class DesktopWorkspace {
     }
 
     public static void focused(Activity activity) {
-        if (destination != NONE || activity.isFinishing() || !checkCard(activity, true)) return;
+        if (activity.isFinishing() || !checkCard(activity, true)) return;
+        selectCard(activity);
+    }
+
+    private static void selectCard(Activity activity) {
         int id = activity.getTaskId();
         Long profile = desktops.remove(id);
         if (profile != null) desktops.put(id, profile);
@@ -301,37 +273,9 @@ public final class DesktopWorkspace {
 
     public static void resumed(Activity activity) {
         if (activity.isFinishing() || !checkCard(activity, true)) return;
-        resumed = activity;
-        int generation = ++resumeGeneration;
-        if (wasHidden) {
-            wasHidden = false;
-            queueMissing(activity.getTaskId());
-        }
-        if (destination == NONE) {
-            if (activity instanceof RemoteCanvasActivity desktop) DesktopSessions.activated(desktop);
-            focused(activity);
-            return;
-        }
-        // Let this window measure its own framebuffer before starting another restored desktop.
-        View decor = activity.getWindow().getDecorView();
-        if (decor.isLaidOut()) {
-            decor.post(() -> advance(activity, generation));
-        } else {
-            decor.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
-                @Override public boolean onPreDraw() {
-                    decor.getViewTreeObserver().removeOnPreDrawListener(this);
-                    decor.post(() -> advance(activity, generation));
-                    return true;
-                }
-            });
-        }
-    }
-
-    public static void paused(Activity activity) {
-        if (resumed == activity) {
-            resumed = null;
-            resumeGeneration++;
-        }
+        wasHidden = false;
+        returningTask = NONE;
+        selectCard(activity);
     }
 
     static void backgrounded() {
@@ -344,10 +288,7 @@ public final class DesktopWorkspace {
         RetainedDesktop.closeAll(com.undatech.remoteClientUi.R.string.fold_log_timeout);
         Map<Integer, Window> tasks = windows(context);
         desktops.clear();
-        pending.clear();
-        card = destination = replacing = NONE;
-        resumed = null;
-        resumeGeneration++;
+        card = returningTask = NONE;
         wasHidden = false;
         for (Map.Entry<Integer, Window> entry : tasks.entrySet()) {
             if (!entry.getValue().desktop) {
@@ -359,126 +300,31 @@ public final class DesktopWorkspace {
         for (Map.Entry<Integer, Window> entry : tasks.entrySet()) {
             Window window = entry.getValue();
             if (!window.desktop || closed.contains(entry.getKey())) continue;
-            try {
-                window.task.finishAndRemoveTask();
-            } catch (IllegalArgumentException ignored) {
-                // Android already removed this desktop.
-            }
+            window.remove();
         }
     }
 
-    private static void queueMissing(int preferred) {
-        if (destination != NONE) return;
+    /** Prefer Computers over revealing another desktop when a connection ends. */
+    private static void handOffCard(Map<Integer, Window> tasks, int closing) {
+        if (closing != card) return;
+        card = NONE;
+        for (var entry : tasks.entrySet()) {
+            if (entry.getKey() != closing && !entry.getValue().desktop) {
+                useCard(tasks, entry.getKey());
+                return;
+            }
+        }
         int last = NONE;
-        for (int id : desktops.keySet()) {
-            if (!DesktopSessions.hasTask(id)) pending.add(id);
-            last = id;
-        }
-        if (!pending.isEmpty()) destination = desktops.containsKey(preferred) ? preferred : last;
+        for (int id : desktops.keySet()) if (id != closing && tasks.containsKey(id)) last = id;
+        if (last != NONE) useCard(tasks, last);
     }
 
-    private static boolean restoreTask(Activity activity, Map<Integer, Window> windows, int id) {
-        Window window = windows.get(id);
-        if (window != null && window.desktop && window.bringForward(activity)) return true;
-        // Android may have trimmed an older desktop task while retaining the workspace card.
-        Long profile = desktops.get(id);
-        if (profile == null || profile <= 0) return false;
-        try {
-            ConnectionBean bean = new ConnectionBean(activity);
-            if (!Database.withReadable(activity, db -> bean.Gen_read(db, profile))) return false;
-            Intent launch = new IntentHelper().getIntent(bean, activity.getApplicationContext(), activity);
-            if (launch.getComponent() == null) {
-                // Let the profile's VPN client establish the tunnel using its normal entry point.
-                activity.startActivity(launch);
-                pending.remove(id);
-                desktops.remove(id);
-                if (destination == id) destination = NONE;
-                return true;
-            }
-            replacing = id;
-            activity.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
-                    | Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS | Intent.FLAG_ACTIVITY_NO_ANIMATION));
-            return true;
-        } catch (RuntimeException unavailable) {
-            replacing = NONE;
-            Log.w("DesktopWorkspace", "Could not reopen a saved desktop", unavailable);
-            return false;
-        }
-    }
-
-    private static void advance(Activity activity, int generation) {
-        if (generation != resumeGeneration || resumed != activity || activity.isFinishing() || destination == NONE) return;
-        int current = activity.getTaskId();
-        Map<Integer, Window> windows = windows(activity);
-        while (!pending.isEmpty()) {
-            int id = pending.getFirst();
-            if (id == current || id == destination || DesktopSessions.hasTask(id)) {
-                pending.removeFirst();
-                continue;
-            }
-            if (restoreTask(activity, windows, id)) {
-                retryIfStillVisible(activity, generation, id, true);
-                return;
-            }
-            pending.removeFirst();
-            desktops.remove(id);
-        }
-        if (current != destination) {
-            Window target = windows.get(destination);
-            // The Computers window has no saved profile and must never start an RDP login.
-            if (target != null && !target.desktop ? target.bringForward(activity)
-                    : restoreTask(activity, windows, destination)) {
-                retryIfStillVisible(activity, generation, destination, true);
-                return;
-            }
-        }
-        destination = NONE;
-        useCard(windows, current);
-        if (activity instanceof RemoteCanvasActivity desktop) {
-            DesktopSessions.activated(desktop);
-            focused(desktop);
-        }
-    }
-
-    private static void retryIfStillVisible(Activity activity, int generation, int requested, boolean tryExplicitIntent) {
-        // Some window managers decline a foreground request without throwing. Continue only
-        // if the same app window stayed resumed throughout the transition.
-        activity.getWindow().getDecorView().postDelayed(() -> {
-            if (resumed != activity || resumeGeneration != generation || destination == NONE) return;
-            Window target = windows(activity).get(requested);
-            if (tryExplicitIntent && target != null && target.startInTask(activity)) {
-                retryIfStillVisible(activity, generation, requested, false);
-                return;
-            }
-            replacing = NONE;
-            pending.remove(requested);
-            if (requested == destination) destination = activity.getTaskId();
-            advance(activity, generation);
-        }, 2500);
-    }
-
-    /** An in-app disconnect closes one desktop. Hand the card to a surviving window first. */
     static void closingDesktop(Activity activity) {
         int id = activity.getTaskId();
-        if (desktops.remove(id) == null) return;
-        pending.remove(id);
-        if (destination == id) {
-            destination = NONE;
-            for (int remaining : desktops.keySet()) destination = remaining;
-        }
-        if (card != id) return;
-        card = NONE;
-        Map<Integer, Window> windows = windows(activity);
-        for (Map.Entry<Integer, Window> entry : windows.entrySet()) {
-            if (entry.getKey() != id) {
-                useCard(windows, entry.getKey());
-                break;
-            }
-        }
+        if (desktops.remove(id) != null && card == id) handOffCard(windows(activity), id);
     }
 
     public static void destroyed(Activity activity) {
-        paused(activity);
         if (!activity.isFinishing() || RetainedDesktop.has(activity.getTaskId())) return;
         int id = activity.getTaskId();
         if (id == card) {
@@ -486,7 +332,6 @@ public final class DesktopWorkspace {
             discard(windows(activity), id);
         } else {
             desktops.remove(id);
-            pending.remove(id);
         }
     }
 
@@ -524,18 +369,12 @@ public final class DesktopWorkspace {
     private static void discard(Map<Integer, Window> windows, int except) {
         RetainedDesktop.closeAll(com.undatech.remoteClientUi.R.string.fold_log_manual);
         desktops.clear();
-        pending.clear();
-        destination = card = replacing = NONE;
-        resumed = null;
+        card = returningTask = NONE;
         initialized = false;
         wasHidden = false;
         for (Map.Entry<Integer, Window> entry : windows.entrySet()) {
             if (entry.getKey() == except) continue;
-            try {
-                entry.getValue().task.finishAndRemoveTask();
-            } catch (IllegalArgumentException ignored) {
-                // Already dismissed.
-            }
+            entry.getValue().remove();
         }
     }
 }

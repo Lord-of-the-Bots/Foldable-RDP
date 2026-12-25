@@ -374,6 +374,7 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
     }
 
     private void dismissProgressDialog() {
+        if (context instanceof RemoteCanvasActivity desktop) desktop.hideLoginProgress();
         if (remoteConnection.pd != null && remoteConnection.pd.isShowing()) {
             try {
                 remoteConnection.pd.dismiss();
@@ -386,6 +387,8 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
 
     @Override
     public void handleMessage(final Message msg) {
+        if (msg.obj instanceof com.undatech.opaque.RdpCommunicator source
+                && (source != remoteConnection.getRfbConn() || !remoteConnection.maintainConnection)) return;
         Bundle messageData;
         Log.d(TAG, "Handling message, msg.what: " + msg.what);
         final String messageText = Utils.getStringFromMessage(msg, "message");
@@ -520,6 +523,9 @@ public class RemoteCanvasHandler extends Handler implements HttpsFileDownloader.
                 break;
             case RemoteClientLibConstants.RDP_CONNECTED:
                 if (remoteConnection.maintainConnection) ((RemoteCanvasActivity) context).desktopConnected();
+                break;
+            case RemoteClientLibConstants.RDP_RESUME_WAITING:
+                if (remoteConnection.maintainConnection) ((RemoteCanvasActivity) context).desktopResumeWaiting();
                 break;
             case RemoteClientLibConstants.RDP_NETWORK_LOST:
                 if (remoteConnection.maintainConnection) ((RemoteCanvasActivity) context).desktopNetworkLost();

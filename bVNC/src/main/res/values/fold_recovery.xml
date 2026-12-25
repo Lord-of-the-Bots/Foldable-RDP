@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fold_session_replaced">Signed in elsewhere</string>
+    <string name="fold_session_manual">Reconnect manually</string>
+    <string name="fold_recovery_connecting">Connecting to the PC…</string>
+    <string name="fold_recovery_wait_network">Waiting for a network…</string>
+    <string name="fold_recovery_wait_vpn">Waiting for the VPN…</string>
+    <string name="fold_recovery_attempt">Reconnecting…\nAttempt %1$d of %2$d</string>
+    <string name="fold_recovery_countdown">Reconnecting in %1$d s…</string>
+    <string name="fold_recovery_question">Reconnect to this PC?</string>
+    <string name="fold_recovery_restart">The app restarted. Reconnecting could interrupt someone else’s session on this PC.</string>
+    <string name="fold_recovery_manual">The previous connection ended for an unknown reason. Reconnecting could interrupt another session.</string>
+    <string name="fold_recovery_replaced">Windows switched to another connection. Reconnecting could interrupt the current session.</string>
+    <string name="fold_recovery_exhausted">Couldn’t reconnect to the PC. Check your network or VPN and try again.</string>
+    <string name="fold_recovery_timeout">The network didn’t return in time. Check your connection and try again.</string>
+    <string name="fold_recovery_connect">Reconnect</string>
+    <string name="fold_recovery_close">Close</string>
+</resources>

@@ -16,6 +16,7 @@ final class RetainedDesktop {
     final int task;
     final Connection profile;
     final SessionJournal journal;
+    final DesktopReconnect budget;
     final int keyboardMode;
     final Context app;
     RemoteRdpConnection.Retained held;
@@ -29,6 +30,7 @@ final class RetainedDesktop {
         task = window.getTaskId();
         profile = window.getConnection();
         keyboardMode = window.keyboardModeToRestore();
+        budget = window.recoveryBudget();
         app = window.getApplicationContext();
         this.journal = journal;
     }
@@ -51,24 +53,39 @@ final class RetainedDesktop {
     private void transportEvent(int event) {
         if (byTask.get(task) != this) return;
         switch (event) {
+            case RemoteClientLibConstants.RDP_RESUME_WAITING:
             case RemoteClientLibConstants.RDP_NETWORK_LOST:
             case RemoteClientLibConstants.RDP_CONNECT_FAILURE:
             case RemoteClientLibConstants.RDP_DISPLAY_DRIVER_FAILURE:
             case RemoteClientLibConstants.RDP_UNABLE_TO_CONNECT:
                 long codes = held.getTransport().getErrorCodesBeforeStop();
-                boolean network = event == RemoteClientLibConstants.RDP_NETWORK_LOST;
+                int detail = SessionJournal.serverReason(codes);
+                boolean network = detail == 0 && (event == RemoteClientLibConstants.RDP_NETWORK_LOST
+                        || event == RemoteClientLibConstants.RDP_RESUME_WAITING);
                 int reason = network ? R.string.fold_log_network :
                         event == RemoteClientLibConstants.RDP_DISPLAY_DRIVER_FAILURE ? R.string.fold_log_display :
                         R.string.fold_log_disconnected;
-                if (AccountLock.report(app, profile, codes)) { reason = R.string.fold_account_locked; network = false; }
+                if (AccountLock.report(app, profile, codes)) {
+                    reason = R.string.fold_account_locked;
+                    network = false;
+                    detail = 0;
+                }
+                String message = app.getString(detail == R.string.fold_log_replaced ? R.string.fold_recovery_replaced
+                        : detail != 0 ? detail : network ? R.string.fold_recovery_manual : reason);
                 close(reason, codes);
                 RemoteCanvasActivity window = returning == null ? null : returning.get();
                 if (window != null && !window.isFinishing() && !window.isDestroyed()) {
-                    DesktopWorkspace.replacedTask(task, window.getTaskId());
+                    if (task != window.getTaskId()) DesktopWorkspace.closeRetainedTask(app, task);
                     if (network) window.restoreAfterTransportLoss();
-                    else window.getRemoteConnection().showFatalMessageAndQuit(app.getString(reason));
-                } else if (network) DesktopWorkspace.restoreLostDesktop(task);
-                else DesktopSessions.retainedFailure(task, profile.getId(), app.getString(reason));
+                    else {
+                        DesktopSessions.retainedFailure(profile.getId(), detail, message);
+                        window.getRemoteConnection().showFatalMessageAndQuit(message);
+                    }
+                } else {
+                    // A detached desktop has no active window to confirm a new login.
+                    DesktopWorkspace.closeRetainedTask(app, task);
+                    DesktopSessions.retainedFailure(profile.getId(), detail, message);
+                }
                 break;
         }
     }
@@ -95,7 +112,7 @@ final class RetainedDesktop {
             return false;
         }
         byTask.remove(task);
-        DesktopWorkspace.replacedTask(task, newTask);
+        if (task != newTask) DesktopWorkspace.closeRetainedTask(app, task);
         journal.resumedIn(newTask);
         return true;
     }

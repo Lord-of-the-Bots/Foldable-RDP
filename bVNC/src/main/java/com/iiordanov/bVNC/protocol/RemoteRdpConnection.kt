@@ -206,7 +206,7 @@ class RemoteRdpConnection(
                     handler.post {
                         if (maintainConnection && rdpComm === transport) {
                             if (Utils.isFoldable(context) && networkFailure)
-                                handler.sendEmptyMessage(com.undatech.opaque.RemoteClientLibConstants.RDP_NETWORK_LOST)
+                                handler.obtainMessage(com.undatech.opaque.RemoteClientLibConstants.RDP_NETWORK_LOST, transport).sendToTarget()
                             else handleUncaughtException(e, R.string.error_rdp_unable_to_connect)
                         }
                     }
@@ -214,6 +214,16 @@ class RemoteRdpConnection(
             }
         }
         connectionThread.start()
+    }
+
+    /** Keep the desktop and last frame available for an explicit new connection. */
+    @Synchronized fun endTransport() {
+        connectionThread?.interrupt()
+        rdpComm?.close()
+        sshConnection?.terminateSSHTunnel()
+        sshConnection = null
+        clipboardMonitorTimer?.cancel()
+        sessionBinding.release(context.applicationContext)
     }
 
     @Synchronized override fun closeConnection() {

@@ -317,7 +317,6 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
             System.gc();
 
         if (Utils.isFoldable(this)) {
-            DesktopWorkspace.userSelectedDesktop();
             if (com.iiordanov.bVNC.DesktopSessions.resumeSaved(this, selected.getId())) return;
         }
         Intent intent = new IntentHelper().getIntent(selected, appContext, this);
@@ -463,7 +462,6 @@ public class ConnectionGridActivity extends AppCompatActivity implements GetText
     @Override
     protected void onPause() {
         super.onPause();
-        DesktopWorkspace.paused(this);
         showMasterPasswordDialog = true;
         Log.i(TAG, "onPause");
         if (database != null)

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="fold_session_replaced">Вход с другого устройства</string>
+    <string name="fold_session_manual">Подключиться вручную</string>
+    <string name="fold_recovery_connecting">Подключение к ПК…</string>
+    <string name="fold_recovery_wait_network">Ожидание сети…</string>
+    <string name="fold_recovery_wait_vpn">Ожидание VPN…</string>
+    <string name="fold_recovery_attempt">Переподключение…\nПопытка %1$d из %2$d</string>
+    <string name="fold_recovery_countdown">Переподключение через %1$d с…</string>
+    <string name="fold_recovery_question">Подключиться к ПК снова?</string>
+    <string name="fold_recovery_restart">Приложение перезапустилось. Повторный вход может прервать работу другого пользователя на этом ПК.</string>
+    <string name="fold_recovery_manual">Причина разрыва связи неизвестна. Повторный вход может прервать другой сеанс.</string>
+    <string name="fold_recovery_replaced">Windows переключилась на другое подключение. Повторный вход может прервать текущий сеанс.</string>
+    <string name="fold_recovery_exhausted">Не удалось подключиться к ПК. Проверьте сеть или VPN и попробуйте снова.</string>
+    <string name="fold_recovery_timeout">Время ожидания сети истекло. Проверьте подключение и попробуйте снова.</string>
+    <string name="fold_recovery_connect">Подключиться</string>
+    <string name="fold_recovery_close">Закрыть</string>
+</resources>

@@ -144,9 +144,7 @@ public class LabeledImageApapter extends BaseAdapter {
             boolean showStatus = failure != null || DesktopSessions.isOpen(id);
             gridView.findViewById(R.id.foldSessionStatus).setVisibility(showStatus ? View.VISIBLE : View.GONE);
             TextView badge = gridView.findViewById(R.id.foldSessionBadge);
-            badge.setText(failure != null ? R.string.fold_session_disconnected
-                    : DesktopSessions.isConnecting(id) ? R.string.fold_session_connecting
-                    : DesktopSessions.isReconnecting(id) ? R.string.fold_session_reconnecting : R.string.fold_session_open);
+            badge.setText(DesktopSessions.badge(id));
             badge.setBackgroundResource(failure != null ? R.drawable.fold_session_error_badge : R.drawable.fold_session_badge);
             badge.setMinHeight(failure == null ? 0 : Math.round(48 * context.getResources().getDisplayMetrics().density));
             badge.setGravity(android.view.Gravity.CENTER);
@@ -157,7 +155,7 @@ public class LabeledImageApapter extends BaseAdapter {
             });
             badge.setClickable(failure != null);
             badge.setFocusable(failure != null);
-            badge.setContentDescription(failure == null ? null : context.getString(R.string.fold_failure_details));
+            badge.setContentDescription(failure == null ? null : badge.getText() + ". " + context.getString(R.string.fold_failure_details));
             View close = gridView.findViewById(R.id.foldCloseSession);
             close.setContentDescription(context.getString(R.string.fold_close_named_session, label));
             close.setOnClickListener(v -> {
